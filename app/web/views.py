@@ -14,14 +14,14 @@ from app.analytics import valuation as val
 from app.analytics.fx_returns import PERIOD_NAMES, compare_closes
 from app.analytics.screener import FIELDS, RuleError, collect_metrics, parse_rule, run_screens
 from app.analytics.sizing import DEFAULT_MAX_POSITION_PCT, DEFAULT_RISK_PCT
-from app.analytics.snapshot import build_snapshot, market_snapshots
+from app.analytics.snapshot import bars_per, build_snapshot, market_snapshots
 from app.analytics.zones import distance_pct, state_of
 from app.symbols import Instrument
 from core import config
 
 log = logging.getLogger(__name__)
 
-MARKETS = ("IDX", "US")
+MARKETS = ("IDX", "US", "CRYPTO")
 PRICE_PCTS = (10, 25, 50, 75, 90)   # band lines drawn on the chart, in "price percentile" terms
 
 
@@ -53,7 +53,11 @@ def overview(db) -> dict:
     for m in MARKETS:
         snaps = market_snapshots(db, m)
         try:
-            mood = sentiment.from_db(db, m)
+            if m == "CRYPTO":
+                from app.analytics import crypto
+                mood = crypto.mood_from_db(db)
+            else:
+                mood = sentiment.from_db(db, m)
         except Exception:
             mood = None
         screens = [s for s in run_screens(db, m, snaps, today, record=False) if s.hits or s.error]
@@ -100,14 +104,29 @@ def band_prices(profile: dict, metric: str) -> dict[int, float] | None:
     return {p: val.at(b, p) * per_share for p in PRICE_PCTS}
 
 
+CHART_BARS_COIN = 3 * 365
+
+
 def stock(db, symbol: str) -> dict | None:
     inst = db.get_instrument(symbol)
     if inst is None:
         return None
     hist = db.get_price_history(inst["symbol"])
-    snap = build_snapshot(inst, hist.tail(320)) if not hist.empty else None
+    coin = None
+    if inst["market"] == "CRYPTO" and not hist.empty:
+        from app.analytics import crypto
+        coin = crypto.stats(inst["symbol"], hist["Close"])
+    snap = build_snapshot(inst, hist.tail(bars_per(inst["market"])[1] + 70)) if not hist.empty else None
+    sma50 = _sma(hist["Close"], 50) if not hist.empty else []
+    sma200 = _sma(hist["Close"], 200) if not hist.empty else []
+    # coins keep their whole history (for the all-time high); the chart shows the last few years
+    shown = hist.tail(CHART_BARS_COIN) if coin is not None else hist
+    if coin is not None:
+        start = _d(shown.index[0])
+        sma50 = [p for p in sma50 if p["time"] >= start]
+        sma200 = [p for p in sma200 if p["time"] >= start]
     candles, volume = [], []
-    for t, r in hist.iterrows():
+    for t, r in shown.iterrows():
         c = _num(r.Close)
         if c is None:
             continue
@@ -130,11 +149,11 @@ def stock(db, symbol: str) -> dict | None:
     zones = zone_rows(db, db.get_zones(symbol=inst["symbol"]))
     cap = db.get_setting("capital_idr")
     return {
-        "inst": inst, "snap": snap, "fund": db.get_latest_fundamentals(inst["symbol"]),
+        "inst": inst, "snap": snap, "fund": db.get_latest_fundamentals(inst["symbol"]), "coin": coin,
         "chart": {
             "candles": candles, "volume": volume,
-            "sma50": _sma(hist["Close"], 50) if not hist.empty else [],
-            "sma200": _sma(hist["Close"], 200) if not hist.empty else [],
+            "sma50": sma50,
+            "sma200": sma200,
             "bands": bands,
             "zones": [{"id": z["id"], "low": z["low"], "high": z["high"]} for z in zones],
             "idr": inst["currency"] == "IDR",

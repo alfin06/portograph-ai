@@ -36,8 +36,8 @@ def test_bot_fails_closed_without_chat_id():
 
 
 def test_every_bot_command_is_owner_only():
-    """Each registered handler except /start goes through owner_only (functools.wraps
-    leaves __wrapped__); /start checks the owner itself."""
+    """Each registered handler except /start and /help goes through owner_only
+    (functools.wraps leaves __wrapped__); those two run start(), which checks the owner itself."""
     import core.telegram_bot as bot
     from telegram.ext import CallbackQueryHandler, CommandHandler
 
@@ -68,9 +68,11 @@ def test_every_bot_command_is_owner_only():
         bot.TOKEN, bot.Application.builder = orig_token, orig_builder
     assert len(fake.handlers) > 20
     for h in fake.handlers:
-        name = next(iter(h.commands)) if isinstance(h, CommandHandler) else "callback"
-        if name == "start":
+        names = set(h.commands) if isinstance(h, CommandHandler) else {"callback"}
+        if names <= {"start", "help"}:
+            assert h.callback is bot.start     # start() checks the owner itself
             continue
+        name = next(iter(names))
         assert hasattr(h.callback, "__wrapped__"), f"/{name} is not owner_only"
         assert isinstance(h, (CommandHandler, CallbackQueryHandler))
 

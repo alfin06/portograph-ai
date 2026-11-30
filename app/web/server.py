@@ -51,6 +51,11 @@ def f_date(v, fmt="%a %d %b %Y"):
     return "–" if v is None else v.strftime(fmt)
 
 
+def _qty(shares, market, symbol=""):
+    from app.analytics.portfolio import qty_text
+    return qty_text(shares, market, symbol)
+
+
 def tone(v):
     """CSS class for a signed number."""
     return "" if v is None or v == 0 else ("up" if v > 0 else "down")
@@ -62,7 +67,7 @@ def build_templates() -> Jinja2Templates:
     files = [*(HERE / "static").rglob("*.*"), Path(__file__), HERE / "security.py"]
     t.env.globals["v"] = str(int(max(p.stat().st_mtime for p in files)))
     t.env.filters.update(price=f_price, pct=f_pct, num=f_num, date=f_date, idr=_idr_short,
-                         idrs=_idr_signed, tone=tone)
+                         idrs=_idr_signed, tone=tone, qty=_qty)
     # keep chart series in the order they were built (your mix first, compare in the order typed)
     t.env.policies["json.dumps_kwargs"] = {"sort_keys": False}
     return t

@@ -36,8 +36,8 @@ VALUES (date('now'), 10000000.0);
 -- Everything the app tracks: your holdings plus anything you want to watch
 CREATE TABLE IF NOT EXISTS instruments (
     symbol TEXT PRIMARY KEY,                -- plain symbol, e.g. BBCA, VOO
-    market TEXT NOT NULL CHECK(market IN ('IDX', 'US')),
-    asset_type TEXT NOT NULL CHECK(asset_type IN ('STOCK', 'ETF')),
+    market TEXT NOT NULL CHECK(market IN ('IDX', 'US', 'CRYPTO')),
+    asset_type TEXT NOT NULL CHECK(asset_type IN ('STOCK', 'ETF', 'COIN')),
     currency TEXT NOT NULL CHECK(currency IN ('IDR', 'USD')),
     is_holding INTEGER NOT NULL DEFAULT 0,  -- 1 = you own it, 0 = watch only
     active INTEGER NOT NULL DEFAULT 1,
@@ -97,11 +97,11 @@ CREATE TABLE IF NOT EXISTS fundamentals (
     PRIMARY KEY (symbol, as_of)
 );
 
--- Saved screens, e.g. "roe > 15 and pb < 2". market NULL = run on both markets.
+-- Saved screens, e.g. "roe > 15 and pb < 2". market NULL = run on the stock markets.
 CREATE TABLE IF NOT EXISTS screens (
     name TEXT PRIMARY KEY,
     rule TEXT NOT NULL,
-    market TEXT CHECK(market IN ('IDX', 'US') OR market IS NULL),
+    market TEXT CHECK(market IN ('IDX', 'US', 'CRYPTO') OR market IS NULL),
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

@@ -33,6 +33,60 @@ class DBManager:
             cursor = conn.cursor()
             cursor.executescript(schema_script)
             conn.commit()
+        self._migrate()
+
+    # Coins on the starter watchlist (priced in rupiah, as on Indodax)
+    STARTER_COINS = ("BTC", "ETH", "HYPE")
+
+    def _migrate(self):
+        """Changes CREATE TABLE IF NOT EXISTS can't make to an existing database."""
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='instruments'").fetchone()
+            if row and "'CRYPTO'" not in row["sql"]:
+                # SQLite can't change a CHECK constraint in place: rebuild the table (same rows)
+                conn.executescript("""
+                    BEGIN;
+                    CREATE TABLE instruments_new (
+                        symbol TEXT PRIMARY KEY,
+                        market TEXT NOT NULL CHECK(market IN ('IDX', 'US', 'CRYPTO')),
+                        asset_type TEXT NOT NULL CHECK(asset_type IN ('STOCK', 'ETF', 'COIN')),
+                        currency TEXT NOT NULL CHECK(currency IN ('IDR', 'USD')),
+                        is_holding INTEGER NOT NULL DEFAULT 0,
+                        active INTEGER NOT NULL DEFAULT 1,
+                        added_at TEXT NOT NULL DEFAULT (datetime('now'))
+                    );
+                    INSERT INTO instruments_new SELECT symbol, market, asset_type, currency, is_holding, active, added_at
+                        FROM instruments;
+                    DROP TABLE instruments;
+                    ALTER TABLE instruments_new RENAME TO instruments;
+                    COMMIT;
+                """)
+            row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='screens'").fetchone()
+            if row and "'CRYPTO'" not in row["sql"]:
+                conn.executescript("""
+                    BEGIN;
+                    CREATE TABLE screens_new (
+                        name TEXT PRIMARY KEY,
+                        rule TEXT NOT NULL,
+                        market TEXT CHECK(market IN ('IDX', 'US', 'CRYPTO') OR market IS NULL),
+                        active INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+                    );
+                    INSERT INTO screens_new SELECT name, rule, market, active, created_at FROM screens;
+                    DROP TABLE screens;
+                    ALTER TABLE screens_new RENAME TO screens;
+                    COMMIT;
+                """)
+            if self.get_setting_conn(conn, "crypto_seeded") is None:
+                conn.executemany("INSERT OR IGNORE INTO instruments (symbol, market, asset_type, currency) "
+                                 "VALUES (?, 'CRYPTO', 'COIN', 'IDR')", [(s,) for s in self.STARTER_COINS])
+                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('crypto_seeded', '1')")
+                conn.commit()
+
+    @staticmethod
+    def get_setting_conn(conn, key):
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return None if row is None else row[0]
 
     def log_suggested_trade(self, ticker: str, action: str, suggested_price: float, target_price: float, stop_loss: float, reasoning: str):
         """Called by the AI Agent to log a new trade recommendation."""

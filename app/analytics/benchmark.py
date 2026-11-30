@@ -22,7 +22,10 @@ from app.analytics.fx_returns import period_start
 BENCHMARKS = {
     "ihsg": ("^JKSE", "IDR", "IHSG"),
     "sp500": ("SPY", "USD", "S&P 500"),
+    "btc": ("BTC", "IDR", "Bitcoin"),       # stored in rupiah; used only once you hold coins
 }
+MARKET_OF = {"ihsg": "IDX", "sp500": "US", "btc": "CRYPTO"}
+ALWAYS = ("ihsg", "sp500")
 PERIODS = ["1m", "3m", "6m", "ytd", "1y"]
 CHART_PERIOD = "1y"
 MIN_TRACK_DAYS = 2      # history rows needed for a track record at all
@@ -58,6 +61,11 @@ class Benchmark:
     growth: dict[str, pd.Series] = field(default_factory=dict)   # label -> 100 at the chart start
     track: TrackRecord | None = None
     missing: list[str] = field(default_factory=list)              # symbols without prices
+    weights: dict[str, float] = field(default_factory=dict)       # benchmark key -> % of the blend
+
+    @property
+    def blend_text(self) -> str:
+        return ", ".join(f"{w:.0f}% {BENCHMARKS[k][2]}" for k, w in self.weights.items())
 
     @property
     def labels(self) -> dict[str, str]:
@@ -82,14 +90,21 @@ def _frame(columns: dict[str, pd.Series]) -> pd.DataFrame:
     return df[df.index <= end]
 
 
-def blend(ihsg: pd.Series, sp500: pd.Series, idx_weight: float) -> pd.Series:
-    """Rebalanced daily: each day's return is the weighted mix of the two indexes' returns."""
-    df = pd.DataFrame({"i": ihsg, "s": sp500}).dropna()
+def blend_weighted(series: dict[str, pd.Series], weights: dict[str, float]) -> pd.Series:
+    """Rebalanced daily: each day's return is the weighted mix of the parts' returns.
+    Weights are percents; parts are aligned with gaps filled forward (coins trade at
+    weekends, stocks don't)."""
+    df = pd.DataFrame({k: series[k] for k in weights}).sort_index().ffill().dropna()
     if df.empty:
         return pd.Series(dtype=float)
     r = df.pct_change().fillna(0.0)
-    w = idx_weight / 100
-    return (1 + w * r["i"] + (1 - w) * r["s"]).cumprod() * 100
+    total = sum(weights.values()) or 1.0
+    day = sum(r[k] * w / total for k, w in weights.items())
+    return (1 + day).cumprod() * 100
+
+
+def blend(ihsg: pd.Series, sp500: pd.Series, idx_weight: float) -> pd.Series:
+    return blend_weighted({"i": ihsg, "s": sp500}, {"i": idx_weight, "s": 100 - idx_weight})
 
 
 def mix_value(positions, prices: dict[str, pd.Series], usdidr: pd.Series) -> tuple[pd.Series, list[str]]:
@@ -157,18 +172,24 @@ def track_record(history: list[dict], bench: pd.DataFrame) -> TrackRecord | None
 
 
 def compute(positions, prices: dict[str, pd.Series], usdidr: pd.Series, history: list[dict],
-            idx_weight: float) -> Benchmark:
+            idx_weight: float, market_weights: dict[str, float] | None = None) -> Benchmark:
     """positions: open Position objects; prices: symbol -> close for holdings and the
-    benchmark symbols; idx_weight: IDX share of the portfolio's value, percent."""
+    benchmark symbols; idx_weight: IDX share of the portfolio's value, percent;
+    market_weights: each market's share (default: IDX and the rest in US)."""
+    market_weights = market_weights or {"IDX": idx_weight, "US": 100 - idx_weight}
+    used = [k for k in BENCHMARKS if k in ALWAYS or market_weights.get(MARKET_OF[k], 0) > 0]
     mine, missing = mix_value(positions, prices, usdidr)
-    idx = {k: _to_idr(prices[sym], ccy, usdidr) for k, (sym, ccy, _) in BENCHMARKS.items()
-           if prices.get(sym) is not None and not prices[sym].dropna().empty}
-    missing += [BENCHMARKS[k][0] for k in BENCHMARKS if k not in idx]
+    idx = {k: _to_idr(prices[BENCHMARKS[k][0]], BENCHMARKS[k][1], usdidr) for k in used
+           if prices.get(BENCHMARKS[k][0]) is not None and not prices[BENCHMARKS[k][0]].dropna().empty}
+    missing += [BENCHMARKS[k][0] for k in used if k not in idx]
     cols = {"mine": mine, **idx}
-    if len(idx) == len(BENCHMARKS):
-        cols["blend"] = blend(idx["ihsg"], idx["sp500"], idx_weight)
+    weights = {k: market_weights.get(MARKET_OF[k], 0.0) for k in used}
+    weights = {k: w for k, w in weights.items() if w > 0}
+    if weights and all(k in idx for k in weights):
+        cols["blend"] = blend_weighted(idx, weights)
     df = _frame(cols)
-    out = Benchmark(end=df.index[-1] if not df.empty else None, idx_weight=idx_weight, missing=missing)
+    out = Benchmark(end=df.index[-1] if not df.empty else None, idx_weight=idx_weight, missing=missing,
+                    weights=weights)
     out.rows = period_rows(df)
     if not df.empty:
         start = period_start(df.index[-1], CHART_PERIOD)
@@ -194,6 +215,7 @@ def from_db(db, port=None) -> Benchmark | None:
         h = db.get_price_history(s)
         if not h.empty:
             prices[s] = h["Close"]
-    idx_weight = dict(port.by_market).get("IDX", 0.0)
+    by_market = dict(port.by_market)
+    idx_weight = by_market.get("IDX", 0.0)
     return compute(port.positions, prices, db.get_fx_history("USDIDR"),
-                   db.get_portfolio_history(), idx_weight)
+                   db.get_portfolio_history(), idx_weight, by_market or None)

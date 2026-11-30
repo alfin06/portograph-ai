@@ -12,6 +12,7 @@ import argparse
 import logging
 import threading
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -28,7 +29,10 @@ RETRY_EVERY_MIN = 20   # Yahoo can post the closing bar late
 MAX_RETRIES = 3
 CATCHUP_EVERY_MIN = 15
 BACKUP_AT = (3, 15)    # local time of the daily DB backup
-MARKETS = ("IDX", "US")
+MARKETS = digest.MARKETS
+# the clock each digest time is read in; coins close at midnight UTC, but the setting is
+# in Jakarta time so it reads like the other times you live by
+SCHEDULE_TZ = {**digest.MARKET_TZ, "CRYPTO": ZoneInfo("Asia/Jakarta")}
 
 
 def _hm(value: str) -> tuple[int, int]:
@@ -37,22 +41,30 @@ def _hm(value: str) -> tuple[int, int]:
 
 
 def digest_time(market: str) -> tuple[int, int]:
-    return _hm(config.DIGEST_IDX_TIME if market == "IDX" else config.DIGEST_US_TIME)
+    return _hm({"IDX": config.DIGEST_IDX_TIME, "US": config.DIGEST_US_TIME,
+                "CRYPTO": config.DIGEST_CRYPTO_TIME}[market])
+
+
+def every_day(market: str) -> bool:
+    return market == "CRYPTO"
 
 
 def due_session(market: str, now: datetime) -> tuple[date, datetime] | None:
-    """The latest weekday whose digest time has passed, with that digest time,
-    or None if it is more than CATCHUP_HOURS ago (too stale to be worth sending)."""
-    tz = digest.MARKET_TZ[market]
+    """The session of the latest digest whose time has passed, with that digest time,
+    or None if it is more than CATCHUP_HOURS ago (too stale to be worth sending).
+    Stocks: weekdays, the session is that day. Coins: every day, the session is the UTC
+    day that ended before the digest."""
+    tz = SCHEDULE_TZ[market]
     local = now.astimezone(tz)
     h, m = digest_time(market)
     d = local.date()
     while True:
         at = datetime(d.year, d.month, d.day, h, m, tzinfo=tz)
-        if d.weekday() < 5 and at <= local:
+        if (every_day(market) or d.weekday() < 5) and at <= local:
             break
         d -= timedelta(days=1)
-    return (d, at) if local - at <= timedelta(hours=config.CATCHUP_HOURS) else None
+    session = digest.market_today(market, at) if every_day(market) else d
+    return (session, at) if local - at <= timedelta(hours=config.CATCHUP_HOURS) else None
 
 
 class Worker:
@@ -82,8 +94,8 @@ class Worker:
         for market in MARKETS:
             h, m = digest_time(market)
             self.scheduler.add_job(
-                self.run_digest, CronTrigger(day_of_week="mon-fri", hour=h, minute=m,
-                                             timezone=digest.MARKET_TZ[market]),
+                self.run_digest, CronTrigger(day_of_week="*" if every_day(market) else "mon-fri",
+                                             hour=h, minute=m, timezone=SCHEDULE_TZ[market]),
                 args=[market], id=f"digest_{market}", name=f"{market} close digest",
                 replace_existing=True)
         self.scheduler.add_job(self.catch_up, IntervalTrigger(minutes=CATCHUP_EVERY_MIN),
@@ -95,6 +107,8 @@ class Worker:
     def catch_up(self, now: datetime | None = None):
         now = now or datetime.now().astimezone()
         for market in MARKETS:
+            if not self.db.get_instruments(market=market):
+                continue   # e.g. every coin unwatched: no crypto digest
             due = due_session(market, now)
             if due is None:
                 continue
@@ -109,6 +123,9 @@ class Worker:
                 self.run_digest(market, session)
 
     def run_digest(self, market: str, session_date=None, attempt: int = 0):
+        if attempt == 0 and not self.db.get_instruments(market=market):
+            log.info("%s: nothing watched, no digest", market)
+            return
         session_date = session_date or digest.market_today(market)
         key, job = (market, session_date), f"digest_{market}"
         if attempt == 0:

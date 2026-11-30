@@ -22,7 +22,7 @@
 
 {% for m in markets %}
 <section class="market">
-  <h2>{{ 'Indonesia (IDX)' if m.market == 'IDX' else 'United States' }}
+  <h2>{{ {'IDX': 'Indonesia (IDX)', 'US': 'United States', 'CRYPTO': 'Crypto (in rupiah)'}[m.market] }}
     {% if m.as_of %}<span class="muted small">closes to {{ m.as_of|date }}</span>{% endif %}</h2>
   <div class="grid">
     <div class="card wide">
@@ -55,6 +55,7 @@
     <div class="card">
       <h3>Market mood</h3>
       {{ mood_bar(m.mood) }}
+      {% if m.market == 'CRYPTO' %}<p class="small muted">The Crypto Fear &amp; Greed Index from alternative.me.</p>{% endif %}
     </div>
     <div class="card">
       <h3>Buy zones hit</h3>

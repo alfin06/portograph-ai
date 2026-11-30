@@ -52,10 +52,12 @@ def test_catch_up_sends_missed_digest_once(monkeypatch, db):
     w = Worker(scheduler=FakeScheduler(), notifier=rec, db=db)
     now = datetime(2026, 11, 26, 1, 0, tzinfo=UTC)               # PC woke Thu 08:00 WIB
     w.catch_up(now)
-    assert sorted(calls) == [("IDX", date(2026, 11, 25)), ("US", date(2026, 11, 25))]
+    # the 07:45 crypto digest is also due: it covers the UTC day that ended, Wed 25 Nov
+    assert sorted(calls) == [("CRYPTO", date(2026, 11, 25)), ("IDX", date(2026, 11, 25)),
+                             ("US", date(2026, 11, 25))]
     w.catch_up(now)                                               # next check: nothing new
     w.run_digest("US", date(2026, 11, 25))                        # nor from the cron job
-    assert len(calls) == 2
+    assert len(calls) == 3
     assert db.get_job_run("digest_US", "2026-11-25")["status"] == "sent"
 
 

@@ -1,12 +1,12 @@
 """Logic behind the Telegram commands. Each function takes the DB and the command's
 arguments and returns an HTML message, so it can be tested without Telegram.
 
-  /watch SYM idx|us [etf] [hold]   add to the watchlist (checks Yahoo has data first)
+  /watch SYM idx|us|crypto [etf] [hold]   add to the watchlist (checks Yahoo has data first)
   /unwatch SYM                     stop tracking
   /fund SYM                        fundamentals + price snapshot
   /screens                         saved screens and the fields rules can use
   /screen NAME | RULE              run a saved screen or an ad-hoc rule now
-  /addscreen NAME [idx|us] RULE    save (or replace) a screen
+  /addscreen NAME [idx|us|crypto] RULE    save (or replace) a screen
   /delscreen NAME                  delete a screen
   /buy, /sell SYM QTY PRICE [DATE] record a trade (IDX quantity in lots)
   /div SYM AMOUNT [DATE]           record a dividend
@@ -24,8 +24,8 @@ from app.jobs import update_fundamentals
 from app.jobs.update_prices import last_closed_session, top_up
 from app.symbols import Instrument
 
-MARKETS = {"idx": "IDX", "us": "US"}
-CURRENCY = {"IDX": "IDR", "US": "USD"}
+MARKETS = {"idx": "IDX", "us": "US", "crypto": "CRYPTO"}
+CURRENCY = {"IDX": "IDR", "US": "USD", "CRYPTO": "IDR"}   # coins in rupiah, as on Indodax
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 
 
@@ -41,21 +41,28 @@ def _price(v, currency):
 
 # --- watchlist ---------------------------------------------------------------
 def cmd_watch(db, args: list[str], provider=None, fund_provider=None) -> str:
-    usage = "Usage: /watch SYMBOL idx|us [etf] [hold]\nExample: /watch BBNI idx hold"
+    usage = ("Usage: /watch SYMBOL idx|us|crypto [etf] [hold]\n"
+             "Examples: /watch BBNI idx hold · /watch SOL crypto")
     if len(args) < 2 or args[1].lower() not in MARKETS:
         return usage
     symbol, market = args[0].upper(), MARKETS[args[1].lower()]
     flags = {a.lower() for a in args[2:]}
-    if flags - {"etf", "hold"}:
+    if flags - {"etf", "hold"} or (market == "CRYPTO" and "etf" in flags):
         return usage
-    inst = Instrument(symbol, market, "ETF" if "etf" in flags else "STOCK", CURRENCY[market])
+    kind = "COIN" if market == "CRYPTO" else ("ETF" if "etf" in flags else "STOCK")
+    inst = Instrument(symbol, market, kind, CURRENCY[market])
 
     if provider is None:
         from app.providers.yahoo import YahooProvider
         provider = YahooProvider()
-    bars = provider.get_history([inst], period="2y").get(symbol)
+    bars = provider.get_history([inst], period="max" if market == "CRYPTO" else "2y").get(symbol)
+    if bars is not None and not bars.empty and market == "CRYPTO":
+        from app.jobs.update_prices import coin_to_idr
+        bars = coin_to_idr(bars, db.get_fx_history("USDIDR"))
     if bars is None or bars.empty:
-        return f"❌ No price data for {escape(inst.yahoo)} on Yahoo. Check the symbol and market."
+        hint = (" Some coins carry an id on Yahoo (Hyperliquid is HYPE32196-USD); "
+                "it needs adding to app/symbols.py.") if market == "CRYPTO" else ""
+        return f"❌ No price data for {escape(inst.yahoo)} on Yahoo. Check the symbol and market.{hint}"
 
     db.add_instrument(symbol, market, inst.asset_type, inst.currency, is_holding="hold" in flags)
     db.upsert_price_bars(symbol, bars)
@@ -81,7 +88,7 @@ def cmd_fund(db, args: list[str], fund_provider=None) -> str:
         return "Usage: /fund SYMBOL   e.g. /fund BBCA"
     inst = db.get_instrument(args[0])
     if inst is None or not inst["active"]:
-        return f"{escape(args[0].upper())} isn't on your watchlist. Add it first: /watch {escape(args[0].upper())} idx|us"
+        return f"{escape(args[0].upper())} isn't on your watchlist. Add it first: /watch {escape(args[0].upper())} idx|us|crypto"
 
     f = db.get_latest_fundamentals(inst["symbol"])
     if f is None:
@@ -128,7 +135,7 @@ def cmd_screens(db) -> str:
         lines.append("None yet.")
     lines += ["", "<b>Fields</b>"] + [f"<code>{k}</code> {escape(v)}" for k, v in FIELDS.items()]
     lines += ["", "Run: /screen NAME or /screen roe &gt; 15 and pb &lt; 2",
-              "Save: /addscreen NAME [idx|us] RULE · Delete: /delscreen NAME"]
+              "Save: /addscreen NAME [idx|us|crypto] RULE · Delete: /delscreen NAME"]
     return "\n".join(lines)
 
 
@@ -172,7 +179,7 @@ def cmd_screen(db, args: list[str]) -> str:
 
 
 def cmd_addscreen(db, args: list[str]) -> str:
-    usage = "Usage: /addscreen NAME [idx|us] RULE\nExample: /addscreen cheap_banks idx pb < 1.5 and roe > 12"
+    usage = "Usage: /addscreen NAME [idx|us|crypto] RULE\nExample: /addscreen cheap_banks idx pb < 1.5 and roe > 12"
     if len(args) < 2:
         return usage
     name = args[0].lower()
@@ -200,13 +207,31 @@ def cmd_delscreen(db, args: list[str]) -> str:
 
 
 # --- sentiment -------------------------------------------------------------------
-def cmd_sentiment(db, args: list[str], provider=None) -> str:
-    """/sentiment [idx|us]: fear & greed score with every input explained."""
+def _crypto_mood(db, provider=None) -> str:
+    from app.analytics import crypto
+    from app.reports.digest import format_mood
+    try:
+        crypto.refresh_mood(db, provider, days=60)
+    except Exception:
+        pass  # fall back to stored data
+    mood = crypto.mood_from_db(db)
+    if mood is None:
+        return "<b>🪙 Crypto</b>\nNo Fear &amp; Greed data yet."
+    return (f"<b>🪙 Crypto</b> · {mood.date:%a %d %b}\n{format_mood(mood)}\n\n"
+            "<i>The Crypto Fear &amp; Greed Index from alternative.me (0 = extreme fear, 100 = extreme "
+            "greed), built from volatility, momentum, social media and Bitcoin's share of the market. "
+            "Extreme fear has often come near lows and extreme greed near highs, but not reliably.</i>")
+
+
+def cmd_sentiment(db, args: list[str], provider=None, mood_provider=None) -> str:
+    """/sentiment [idx|us|crypto]: fear & greed score with every input explained."""
     from app.analytics import sentiment
     from app.reports.digest import format_mood
 
     if args and args[0].lower() not in MARKETS:
-        return "Usage: /sentiment  or  /sentiment idx|us"
+        return "Usage: /sentiment  or  /sentiment idx|us|crypto"
+    if args and MARKETS[args[0].lower()] == "CRYPTO":
+        return _crypto_mood(db, mood_provider)
     markets = [MARKETS[args[0].lower()]] if args else ["US", "IDX"]
     if provider is None:
         from app.providers.yahoo import YahooProvider
@@ -398,14 +423,14 @@ def cmd_status(db, args: list[str] | None = None, now=None) -> str:
     now = now or datetime.now(timezone.utc)
     lines = ["<b>PortoGraph status</b>"]
     runs = {r["job"]: r for r in db.get_last_job_runs()}
-    for market in ("IDX", "US"):
+    for market in ("IDX", "US", "CRYPTO"):
         r = runs.get(f"digest_{market}")
         if r is None:
             lines.append(f"{market} digest: no scheduled run recorded yet")
             continue
         ago = (now - datetime.fromisoformat(r["ran_at"])).total_seconds() / 3600
         lines.append(f"{market} digest: {escape(r['status'])} for {r['session_date']} ({ago:,.0f}h ago)")
-    for market in ("IDX", "US"):
+    for market in ("IDX", "US", "CRYPTO"):
         latest = [db.get_price_history(i["symbol"], days=10) for i in db.get_instruments(market=market)]
         dates = [h.index[-1] for h in latest if not h.empty]
         lines.append(f"{market} prices to: {max(dates):%a %d %b}" if dates else f"{market} prices: none")
@@ -423,7 +448,7 @@ def _watched(db, raw: str):
     inst = db.get_instrument(raw)
     if inst is None or not inst["active"]:
         return None, (f"{escape(raw.upper())} isn't on your watchlist. "
-                      f"Add it first: /watch {escape(raw.upper())} idx|us")
+                      f"Add it first: /watch {escape(raw.upper())} idx|us|crypto")
     return Instrument(inst["symbol"], inst["market"], inst["asset_type"], inst["currency"]), None
 
 
@@ -502,11 +527,13 @@ def cmd_value(db, args: list[str], provider=None, val_provider=None, now=None) -
 # --- numbers typed in Telegram ---------------------------------------------------------
 _SUFFIX = {"rb": 1e3, "k": 1e3, "jt": 1e6, "juta": 1e6, "m": 1e6, "mio": 1e6,
            "b": 1e9, "bn": 1e9, "miliar": 1e9, "t": 1e12, "triliun": 1e12}
-_THOUSANDS = re.compile(r"^\d{1,3}([.,]\d{3})+$")
+_THOUSANDS = re.compile(r"^[1-9]\d{0,2}([.,]\d{3})+$")   # '0.005' is never thousands
 
 
-def parse_number(text: str) -> float | None:
-    """'5500', '5,500', '5.500' (IDR style), '5500.5', '150jt', '1.5m', '2b' -> float."""
+def parse_number(text: str, thousands: bool = True) -> float | None:
+    """'5500', '5,500', '5.500' (IDR style), '5500.5', '150jt', '1.5m', '2b' -> float.
+    thousands=False reads a single dot or comma as the decimal point (coin amounts:
+    '1.005' BTC is one coin and a bit, not 1,005)."""
     s = text.strip().lower().replace("rp", "").replace("_", "")
     m = re.fullmatch(r"([\d.,]+)\s*([a-z]*)", s)
     if not m:
@@ -514,7 +541,7 @@ def parse_number(text: str) -> float | None:
     num, suf = m.groups()
     if suf and suf not in _SUFFIX:
         return None
-    if _THOUSANDS.match(num) and not suf:
+    if thousands and _THOUSANDS.match(num) and not suf:
         num = re.sub(r"[.,]", "", num)
     else:
         num = num.replace(",", "") if num.count(",") and num.count(".") else num.replace(",", ".")
@@ -710,7 +737,7 @@ def record_transaction(db, kind: str, symbol: str, qty: str = "", price: str = "
     inst = db.get_instrument(symbol) if symbol else None
     if inst is None:
         raise pf.PortfolioError(f"{symbol.upper()[:15]} isn't on your watchlist; add it first "
-                                f"(/watch {symbol.upper()[:15]} idx|us)")
+                                f"(/watch {symbol.upper()[:15]} idx|us|crypto)")
     market, ccy, sym = inst["market"], inst["currency"], inst["symbol"]
     date_s = parse_date(day, today) if day.strip() else parse_date("today", today)
     if date_s is None:
@@ -729,10 +756,10 @@ def record_transaction(db, kind: str, symbol: str, qty: str = "", price: str = "
         row["amount"] = a
         summary = f"dividend {sym} {_price(a, ccy)} {ccy} on {date_s}"
     else:
-        q = parse_number(qty[:30]) if qty else None
+        q = parse_number(qty[:30], thousands=market != "CRYPTO") if qty else None
         p = parse_number(price[:30]) if price else None
         if q is None or q <= 0 or p is None or p <= 0:
-            unit = "lots" if market == "IDX" else "shares"
+            unit = {"IDX": "lots", "CRYPTO": "coins"}.get(market, "shares")
             raise pf.PortfolioError(f"quantity ({unit}) and price must be positive numbers")
         if market == "IDX" and q != int(q):
             raise pf.PortfolioError("IDX quantity is in whole lots (1 lot = 100 shares)")
@@ -875,7 +902,7 @@ def cmd_portfolio(db, args: list[str] | None = None) -> str:
     header = ("SYM", "QTY", "AVG", "LAST", "P/L", "WT")
     rows = [header]
     for p in port.positions:
-        qty = f"{p.lots:,.0f}lot" if p.market == "IDX" else f"{p.shares:,.4g}sh"
+        qty = pf.qty_text(p.shares, p.market, p.symbol, short=True)
         pl = "n/a" if p.unrealised_pct is None else f"{p.unrealised_pct:+.1f}%"
         wt = "" if p.weight is None else f"{p.weight:.0f}%"
         rows.append((p.symbol, qty, _price(p.avg_cost, p.currency), _price(p.close, p.currency), pl, wt))
@@ -908,8 +935,31 @@ def cmd_portfolio(db, args: list[str] | None = None) -> str:
     return "\n".join(lines)
 
 
-def cmd_price(db, args: list[str], provider=None, now=None) -> str:
+def _coin_lines(db, symbol: str, indodax=None) -> list[str]:
+    """/price extras for a coin: distance from its high, recent swings, Indodax now."""
+    from app.analytics import crypto
+    s = crypto.stats(symbol, db.get_price_history(symbol)["Close"])
+    if s is None:
+        return []
+    out = [f"From its high (in rupiah, {s.high_date:%d %b %Y}): {s.from_high_pct:+.0f}%"
+           + (f" · 30-day volatility {s.vol_30d:.0f}% a year" if s.vol_30d is not None else "")]
+    try:
+        if indodax is None:
+            from app.providers.crypto_feeds import Indodax
+            indodax = Indodax()
+        now = indodax.last_prices([symbol]).get(symbol)
+    except Exception:
+        now = None
+    if now:
+        out.append(f"Indodax now: Rp {now:,.0f} ({(now / s.close - 1) * 100:+.1f}% vs the last daily close)")
+    if s.young:
+        out.append(f"<i>Only {s.years:.1f} years of price history, so long-run figures are thin.</i>")
+    return out
+
+
+def cmd_price(db, args: list[str], provider=None, now=None, indodax=None) -> str:
     from app.analytics import portfolio as pf
+    from app.analytics.snapshot import bars_per
     from app.analytics.zones import distance_pct, state_of
 
     if len(args) != 1:
@@ -918,7 +968,7 @@ def cmd_price(db, args: list[str], provider=None, now=None) -> str:
     if err:
         return err
     _latest_close(db, inst, provider, now)
-    hist = db.get_price_history(inst.symbol, days=260)
+    hist = db.get_price_history(inst.symbol, days=bars_per(inst.market)[1])
     if hist.empty:
         return f"No prices stored for {escape(inst.symbol)} yet."
     ccy, close = inst.currency, float(hist["Close"].iloc[-1])
@@ -929,6 +979,8 @@ def cmd_price(db, args: list[str], provider=None, now=None) -> str:
     lo, hi = hist["Low"].min(), hist["High"].max()
     if lo == lo and hi == hi:                   # not NaN
         lines.append(f"52-week range {_price(float(lo), ccy)} – {_price(float(hi), ccy)}")
+    if inst.market == "CRYPTO":
+        lines += _coin_lines(db, inst.symbol, indodax)
     zs = db.get_zones(inst.symbol)
     if zs:
         z = min(zs, key=lambda z: abs(distance_pct(close, z["low"], z["high"]) or 0))
@@ -941,7 +993,7 @@ def cmd_price(db, args: list[str], provider=None, now=None) -> str:
     if p and p.open:
         value = p.shares * close
         pl = value - p.cost
-        qty = f"{p.lots:,.0f} lots" if inst.market == "IDX" else f"{p.shares:,.4g} shares"
+        qty = pf.qty_text(p.shares, inst.market, inst.symbol)
         lines.append(f"You hold {qty} @ {_price(p.avg_cost, ccy)} avg: {_price(value, ccy)} {ccy}, "
                      f"{'+' if pl >= 0 else '−'}{_price(abs(pl), ccy)} ({pl / p.cost * 100:+.1f}%)")
     return "\n".join(lines)
@@ -1036,10 +1088,12 @@ def cmd_dividends(db, args: list[str] | None = None, provider=None, today=None) 
 # --- benchmarks ------------------------------------------------------------------------
 def bench_table(bm) -> str:
     """Monospace table of period returns: your mix against each benchmark, in IDR."""
-    head = f"{'':4}{'Mix':>7}{'IHSG':>7}{'S&P':>7}{'Blend':>7}"
+    btc = any("btc" in r.bench for r in bm.rows)
+    head = f"{'':4}{'Mix':>7}{'IHSG':>7}{'S&P':>7}" + (f"{'BTC':>7}" if btc else "") + f"{'Blend':>7}"
     rows = [head]
     for r in bm.rows:
-        cells = [r.mine, r.bench.get("ihsg"), r.bench.get("sp500"), r.bench.get("blend")]
+        cells = [r.mine, r.bench.get("ihsg"), r.bench.get("sp500"),
+                 *([r.bench.get("btc")] if btc else []), r.bench.get("blend")]
         rows.append(f"{r.period:<4}" + "".join(f"{'-' if v is None else f'{v:+.1f}':>7}" for v in cells))
     return "<pre>" + escape("\n".join(rows)) + "</pre>"
 
@@ -1061,8 +1115,7 @@ def cmd_benchmark(db, args: list[str] | None = None) -> str:
         return "Not enough stored prices to compare yet; they fill in with each digest."
     lines = [f"<b>📏 Portfolio vs market</b> · in rupiah, to {bm.end:%d %b %Y}", bench_table(bm)]
     lines.append(f"<i>Mix = what you hold now, in today's quantities, over each period (hindsight: "
-                 f"it ignores when you bought). Blend = {bm.idx_weight:.0f}% IHSG, "
-                 f"{100 - bm.idx_weight:.0f}% S&P 500, your current split.</i>")
+                 f"it ignores when you bought). Blend = {escape(bm.blend_text)}, your current split.</i>")
     if bm.track is not None:
         lines.append("<b>Your actual record</b>\n" + track_line(bm.track))
     else:

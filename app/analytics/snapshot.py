@@ -16,6 +16,13 @@ BIG_MOVE_PCT = 5.0     # absolute 1-day move worth flagging
 RSI_WINDOW = 14
 TRADING_DAYS_1M = 21
 TRADING_DAYS_52W = 252
+# coins trade every day, so a month and a year are more bars
+BARS = {"CRYPTO": (30, 365)}
+
+
+def bars_per(market: str) -> tuple[int, int]:
+    """(bars in a month, bars in a year) for a market."""
+    return BARS.get(market, (TRADING_DAYS_1M, TRADING_DAYS_52W))
 
 
 @dataclass
@@ -56,12 +63,13 @@ def build_snapshot(inst: dict, bars: pd.DataFrame) -> Snapshot | None:
     df = TechnicalIndicators.add_all_indicators(bars.copy())
     close = df["Close"]
     last = df.iloc[-1]
-    year = close.tail(TRADING_DAYS_52W)
+    month_bars, year_bars = bars_per(inst["market"])
+    year = close.tail(year_bars)
 
     snap = Snapshot(
         symbol=inst["symbol"], market=inst["market"], currency=inst["currency"],
         is_holding=bool(inst.get("is_holding")), date=df.index[-1], close=float(last["Close"]),
-        chg_1d=_pct(close, 1), chg_5d=_pct(close, 5), chg_1m=_pct(close, TRADING_DAYS_1M),
+        chg_1d=_pct(close, 1), chg_5d=_pct(close, 5), chg_1m=_pct(close, month_bars),
         # add_rsi fills its warm-up period with 0, so only trust it past that window
         rsi=_clean(last.get("RSI")) if len(df) > RSI_WINDOW else None, vol_surge=_clean(last.get("Vol_Surge")),
         high_52w=float(year.max()), low_52w=float(year.min()),
@@ -101,7 +109,7 @@ def market_snapshots(db, market: str, until=None) -> list[Snapshot]:
     """Latest snapshot per instrument; `until` (a Timestamp) ignores bars after that day."""
     snaps = []
     for inst in db.get_instruments(market=market):
-        bars = db.get_price_history(inst["symbol"], days=TRADING_DAYS_52W + 60)
+        bars = db.get_price_history(inst["symbol"], days=bars_per(market)[1] + 60)
         if until is not None and not bars.empty:
             bars = bars[bars.index <= until]
         snap = build_snapshot(inst, bars)

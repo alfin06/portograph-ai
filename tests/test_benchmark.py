@@ -69,13 +69,33 @@ def test_track_record_ignores_new_money():
     assert bm.track_record(hist[:1], bench) is None
 
 
-def test_compute_without_one_benchmark_has_no_blend():
+def test_compute_without_one_benchmark():
     days = pd.date_range("2025-06-02", "2026-11-25", freq="B")
     flat = pd.Series(100.0, index=days)
+    # all in IDX: the blend is just the IHSG, so a missing SPY doesn't stop it
     out = bm.compute([pos("BBCA", 100)], {"BBCA": flat, "^JKSE": flat}, flat * 160, [], 100.0)
-    assert "SPY" in out.missing
+    assert "SPY" in out.missing and out.weights == {"ihsg": 100.0}
+    assert out.rows and out.rows[0].bench["blend"] == pytest.approx(0)
+    # half in US with no SPY prices: no blend
+    out = bm.compute([pos("BBCA", 100)], {"BBCA": flat, "^JKSE": flat}, flat * 160, [], 50.0)
     assert out.rows and "blend" not in out.rows[0].bench
     assert set(out.growth) == {"Your mix", "IHSG"}
+
+
+def test_blend_includes_bitcoin_when_you_hold_coins():
+    days = pd.date_range("2025-06-02", "2026-11-25", freq="D")
+    flat = pd.Series(100.0, index=days)
+    up = pd.Series(range(100, 100 + len(days)), index=days, dtype=float)
+    prices = {"BBCA": flat, "^JKSE": flat, "SPY": flat, "BTC": up}
+    out = bm.compute([pos("BBCA", 100)], prices, flat * 160, [], 80.0,
+                     {"IDX": 80.0, "CRYPTO": 20.0})
+    assert out.weights == {"ihsg": 80.0, "btc": 20.0}
+    assert out.blend_text == "80% IHSG, 20% Bitcoin"
+    one = out.rows[0]
+    assert one.bench["btc"] > 0 and 0 < one.bench["blend"] < one.bench["btc"]
+    # without coins, Bitcoin isn't a benchmark at all
+    out = bm.compute([pos("BBCA", 100)], prices, flat * 160, [], 100.0)
+    assert "btc" not in out.rows[0].bench
 
 
 # --- with the database -------------------------------------------------------------------

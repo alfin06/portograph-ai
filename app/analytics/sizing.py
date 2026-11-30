@@ -8,7 +8,7 @@ capped so one position is at most max % of capital. Fees and slippage are not in
 import math
 from dataclasses import dataclass
 
-LOT = {"IDX": 100, "US": 1}
+LOT = {"IDX": 100, "US": 1, "CRYPTO": 1}
 DEFAULT_RISK_PCT = 1.0
 DEFAULT_MAX_POSITION_PCT = 10.0
 

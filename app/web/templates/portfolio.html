@@ -3,7 +3,7 @@
 {% block head %}<script src="/static/vendor/lightweight-charts-4.2.0.js?v={{ v }}" defer></script>
 {% endblock %}
 {% macro qty(p) -%}
-{% if p.market == 'IDX' %}{{ p.lots|num(0) }} lots{% else %}{{ '%g'|format(p.shares) }} sh{% endif %}
+{{ p.shares|qty(p.market, p.symbol) }}
 {%- endmacro %}
 {% block content %}
 <div class="page-head">
@@ -45,8 +45,8 @@
 <div class="card">
   <h3>Against the market</h3>
   <p class="small muted">What the holdings you own now, in today's quantities, did over each period, in rupiah,
-    next to the IHSG, the S&amp;P 500 and a blend in your split ({{ bench.idx_weight|num(0) }}% IDX,
-    {{ (100 - bench.idx_weight)|num(0) }}% US). This is hindsight: it ignores when you actually bought.</p>
+    next to the IHSG, the S&amp;P 500{% if 'btc' in bench.weights %}, Bitcoin{% endif %} and a blend in your split
+    ({{ bench.blend_text }}). This is hindsight: it ignores when you actually bought.</p>
   {% if bench_series %}
   <div id="bench-chart" class="chart short" aria-label="Value of 100 over the past year: your mix against the benchmarks"></div>
   <script type="application/json" id="bench-data">{{ bench_series|tojson }}</script>
@@ -54,6 +54,7 @@
   <div class="table-wrap">
   <table class="data">
     <thead><tr><th>Period</th><th class="r">Your mix</th><th class="r">IHSG</th><th class="r">S&amp;P 500</th>
+      {% set btc = 'btc' in bench.weights %}{% if btc %}<th class="r">Bitcoin</th>{% endif %}
       <th class="r">Blend</th><th class="r">Mix vs blend</th></tr></thead>
     <tbody>
     {% for r in bench.rows %}
@@ -61,6 +62,7 @@
       <td class="r {{ r.mine|tone }}"><b>{{ r.mine|pct }}</b></td>
       <td class="r {{ r.bench.ihsg|tone }}">{{ r.bench.ihsg|pct }}</td>
       <td class="r {{ r.bench.sp500|tone }}">{{ r.bench.sp500|pct }}</td>
+      {% if btc %}<td class="r {{ r.bench.get('btc')|tone }}">{{ r.bench.get('btc')|pct }}</td>{% endif %}
       <td class="r {{ r.bench.blend|tone }}">{{ r.bench.blend|pct }}</td>
       <td class="r {{ r.vs_blend|tone }}">{{ r.vs_blend|pct }}</td></tr>
     {% endfor %}
@@ -162,8 +164,9 @@
         <label>Fee <input name="fee" inputmode="decimal" placeholder="auto"></label>
       </div>
       <button type="submit">Save trade</button>
-      <p class="small muted">IDX quantity is in lots (100 shares). Leave the fee empty to assume
-        {{ fee_pct[('IDX','BUY')] }}% on IDX buys and {{ fee_pct[('IDX','SELL')] }}% on sells; type 0 for none.</p>
+      <p class="small muted">IDX quantity is in lots (100 shares); coins in coins (e.g. 0.005), priced in rupiah per coin.
+        Leave the fee empty to assume {{ fee_pct[('IDX','BUY')] }}% on IDX buys and {{ fee_pct[('IDX','SELL')] }}% on sells,
+        {{ fee_pct[('CRYPTO','BUY')] }}% on Indodax trades (a rough figure: the fee on your receipt is better); type 0 for none.</p>
     </form>
     <h4>Dividend received</h4>
     <form method="post" action="/portfolio/txn" class="row">
@@ -193,7 +196,7 @@
         {% if t.kind == 'DIV' %}
         <td></td><td></td><td></td><td class="r">{{ t.amount|price(ccy) }} {{ ccy }}</td>
         {% else %}
-        <td class="r">{% if t.market == 'IDX' %}{{ (t.shares / lot['IDX'])|num(0) }} lots{% else %}{{ '%g'|format(t.shares) }} sh{% endif %}</td>
+        <td class="r">{{ t.shares|qty(t.market, t.symbol) }}</td>
         <td class="r">{{ t.price|price(ccy) }}</td>
         <td class="r">{{ t.fee|price(ccy) }}</td>
         <td class="r">{{ ((t.shares * t.price) + (t.fee if t.kind == 'BUY' else -t.fee))|price(ccy) }} {{ ccy }}</td>

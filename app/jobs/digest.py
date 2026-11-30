@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from app.analytics import benchmark, dividends, macro_calendar, portfolio, sentiment, zones
+from app.analytics import benchmark, crypto, dividends, macro_calendar, portfolio, sentiment, zones
 from app.analytics.screener import run_screens
 from app.analytics.snapshot import fx_change, market_snapshots
 from app.jobs import update_fundamentals, update_prices
@@ -21,7 +21,9 @@ from database.db_manager import DBManager
 
 log = logging.getLogger("digest")
 
-MARKET_TZ = {"IDX": ZoneInfo("Asia/Jakarta"), "US": ZoneInfo("America/New_York")}
+# CRYPTO: a coin's daily bar is the UTC calendar day
+MARKET_TZ = {"IDX": ZoneInfo("Asia/Jakarta"), "US": ZoneInfo("America/New_York"), "CRYPTO": ZoneInfo("UTC")}
+MARKETS = tuple(MARKET_TZ)
 FULL_HISTORY_BARS = 260  # below this, backfill 2y so 52-week stats are real
 
 
@@ -32,14 +34,19 @@ class DigestResult:
 
 
 def market_today(market: str, now: datetime | None = None) -> date:
+    """The session a digest sent now is for. Coins: the UTC day that just ended, since the
+    crypto digest goes out shortly after midnight UTC."""
     now = now or datetime.now(tz=MARKET_TZ[market])
+    if market == "CRYPTO":
+        return update_prices.last_closed_session("CRYPTO", now)
     return now.astimezone(MARKET_TZ[market]).date()
 
 
 def _refresh_period(db: DBManager, market: str) -> str:
     for inst in db.get_instruments(market=market):
         if len(db.get_price_history(inst["symbol"])) < FULL_HISTORY_BARS:
-            return "2y"
+            # coins: the whole history, so the all-time high is real
+            return "max" if market == "CRYPTO" else "2y"
     return "1mo"
 
 
@@ -78,7 +85,8 @@ def weekly_bench(market: str, session_day: date) -> bool:
 
 def run(market: str, notifier, db: DBManager | None = None, provider=None,
         session_date: date | None = None, refresh: bool = True,
-        fund_provider=None, record_hits: bool = True, div_provider=None) -> DigestResult:
+        fund_provider=None, record_hits: bool = True, div_provider=None,
+        mood_provider=None, indodax=None) -> DigestResult:
     """session_date: the trading day the digest is for. When given and no instrument has
     a bar for that day (holiday, or the feed is late), nothing is sent and the caller may
     retry. When None, the digest covers the latest stored session."""
@@ -91,6 +99,12 @@ def run(market: str, notifier, db: DBManager | None = None, provider=None,
                                     db=db, market=market)
         if summary["missing"]:
             log.warning("%s: no data for %s", market, ", ".join(summary["missing"]))
+    if refresh and market == "CRYPTO":
+        try:
+            crypto.refresh_mood(db, mood_provider)
+        except Exception:
+            log.exception("crypto mood refresh failed")
+    elif refresh:
         try:  # weekly-stale or brand-new symbols only; a failure must not block the digest
             fs = update_fundamentals.run(db=db, provider=fund_provider, market=market)
             if fs["missing"]:
@@ -121,7 +135,8 @@ def run(market: str, notifier, db: DBManager | None = None, provider=None,
     # record_hits=False (dry runs) leaves 🆕 markers for the next real digest
     screens = run_screens(db, market, snaps, today=target.date().isoformat(), record=record_hits)
     try:
-        mood = sentiment.from_db(db, market)
+        mood = (crypto.mood_from_db(db, until=target) if market == "CRYPTO"
+                else sentiment.from_db(db, market))
     except Exception:
         log.exception("%s: sentiment failed", market)
         mood = None
@@ -130,16 +145,27 @@ def run(market: str, notifier, db: DBManager | None = None, provider=None,
     except Exception:
         log.exception("%s: buy-zone check failed", market)
         zone_events = []
-    try:
-        port = portfolio.digest_section(db, market, target, record=record_hits)
-    except Exception:
-        log.exception("%s: portfolio section failed", market)
-        port = None
-    try:
-        coming = coming_up(db, market, target.date())
-    except Exception:
-        log.exception("%s: calendar failed", market)
-        coming = None
+    port = None
+    # the crypto digest only shows the portfolio once you hold a coin
+    if market != "CRYPTO" or any(i["is_holding"] for i in db.get_instruments(market="CRYPTO")):
+        try:
+            port = portfolio.digest_section(db, market, target, record=record_hits)
+        except Exception:
+            log.exception("%s: portfolio section failed", market)
+    coming, coins = None, None
+    if market == "CRYPTO":   # no dividends; macro events are already in the stock digests
+        try:
+            if indodax is None and refresh:
+                from app.providers.crypto_feeds import Indodax
+                indodax = Indodax()
+            coins = crypto.coin_stats(db, until=target, indodax=indodax)
+        except Exception:
+            log.exception("crypto stats failed")
+    else:
+        try:
+            coming = coming_up(db, market, target.date())
+        except Exception:
+            log.exception("%s: calendar failed", market)
     bench = None
     if port is not None and weekly_bench(market, target.date()):
         try:
@@ -148,7 +174,7 @@ def run(market: str, notifier, db: DBManager | None = None, provider=None,
             log.exception("%s: benchmark failed", market)
     text = format_digest(market, snaps, target, fx=fx_change(db.get_fx_history("USDIDR", days=10)),
                          screens=screens, mood=mood, zones=zone_events, portfolio=port, coming=coming,
-                         bench=bench)
+                         bench=bench, coins=coins)
     notifier.send(text)
     return DigestResult("sent", text)
 
@@ -156,7 +182,7 @@ def run(market: str, notifier, db: DBManager | None = None, provider=None,
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     p = argparse.ArgumentParser()
-    p.add_argument("--market", choices=["IDX", "US"], required=True)
+    p.add_argument("--market", choices=list(MARKETS), required=True)
     p.add_argument("--dry-run", action="store_true", help="print the digest instead of sending it")
     p.add_argument("--no-refresh", action="store_true", help="use stored prices, skip the download")
     args = p.parse_args()

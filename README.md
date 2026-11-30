@@ -1,27 +1,30 @@
 # PortoGraph AI
 
-A lightweight trading assistant that combines Telegram-driven approvals, rule-based screening, and Google Generative AI for reflective analysis. Designed for personal, educational and research use.
+A personal market research app for Indonesian stocks (IDX), US stocks and ETFs, and crypto (in rupiah), run from your own PC through a Telegram bot, a daily digest and a local web dashboard. Free data only (Yahoo Finance, Indodax's public prices, alternative.me); no paid AI unless you switch it on. Research only, not investment advice.
 
 Overview
-- **Purpose:** Automate daily market scans, notify setups via Telegram, and iterate on screening rules using a Critic Agent.
-- **Core components:** Telegram listener, Screener Agent (rules-based), Critic Agent (reflection & rule proposals), backtester for strategy validation.
+- **Daily digests** for IDX, US and crypto: prices, signals, mood score, buy zones, screens, your portfolio, dividends and market events coming up.
+- **Your portfolio**: a ledger of buys, sales and dividends with profit in rupiah, concentration warnings, dividend calendar and a comparison with IHSG and the S&P 500.
+- **Research tools**: valuation against a stock's own history, fundamentals, ETF details and overlap, returns in IDR and USD, screens, position sizing.
+- **Where**: Telegram commands (list below, or `/help` in the bot) and the dashboard at http://127.0.0.1:8000.
 
 Folder structure
-- **app/**: multi-market investing core (IDX, US stocks, US ETFs)
-  - `app/providers/`: data sources behind one interface (`yahoo.py` prices, `yahoo_fundamentals.py` ratios)
+- **app/**: the app (IDX, US stocks and ETFs, crypto)
+  - `app/providers/`: data sources (`yahoo*.py` prices, fundamentals, dividends; `crypto_feeds.py` Indodax and Fear & Greed)
   - `app/jobs/`: jobs (`update_prices.py`, `update_fundamentals.py`, `digest.py`)
-  - `app/analytics/`: shared numbers (returns, RSI, 52-week range, signals, screener, sentiment, ETF overlap, currency-adjusted returns, valuation bands, buy zones, position sizing) used by the bot, jobs and future web app
-  - `app/commands.py`: logic behind the Telegram commands (testable without Telegram)
+  - `app/analytics/`: shared numbers (returns, signals, screener, mood, ETF overlap, currency-adjusted returns, valuation bands, buy zones, position sizing, portfolio, dividends, benchmark, crypto) used by the bot, jobs and dashboard
+  - `app/commands.py`: logic behind the Telegram commands (testable without Telegram); `app/help.py`: the command list behind `/help` and the bot's menu
+  - `app/reference/calendar.json`: rate decisions, data releases and holidays, updated by hand once a year
   - `app/reports/`: message formatting; `app/notify/`: Telegram push
   - `app/worker.py`: scheduler that sends the daily close digests, catches up after sleep, backs up the DB
   - `app/web/`: the web dashboard (FastAPI + Jinja2 + HTMX, charts with TradingView Lightweight Charts, vendored in `app/web/static/vendor`)
   - `app/run.py`: starts and supervises the bot, worker and dashboard (same entry point on this PC and in Docker)
   - `app/symbols.py`: symbol mapping (BBCA -> BBCA.JK, FX pairs)
-- **agents/**: Critic Agent (to be repurposed for reviewing buy/sell zones)
+- **agents/**: Critic Agent behind the old `/reflect` (paid AI, off by default)
 - **core/**: config and the Telegram bot ([core/telegram_bot.py](core/telegram_bot.py))
 - **data_pipeline/**: technical indicators and the legacy IDX scraper
 - **database/**: DB manager and schema ([database/schema.sql](database/schema.sql)); SQLite in WAL mode
-- **modules/crypto/**: optional Indodax crypto module (scanner, LangGraph, price watcher)
+- **modules/crypto/**: the old AI crypto swing-trade module (paid AI, off by default; not needed for the crypto digest)
 - **tests/**: pytest suite (no network or credentials needed)
 
 Quickstart
@@ -40,7 +43,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-3. Copy `.env.example` to `.env` and fill in the Forge and Telegram keys. Send `/start` to your bot to get your chat ID; until `TELEGRAM_CHAT_ID` is set every command is off.
+3. Copy `.env.example` to `.env` and fill in the Telegram bot token (the Forge AI keys are only for the old, switched-off AI tools). Send `/start` to your bot to get your chat ID; until `TELEGRAM_CHAT_ID` is set every command is off.
 
 4. Run everything **from the project root with `python -m`**:
 
@@ -53,8 +56,10 @@ python -m app.run                               # bot + digest worker together (
 
 Web dashboard
 - Open **http://127.0.0.1:8000** while PortoGraph is running. Pages:
-  - Overview: watchlist, mood, buy zones hit, screen matches.
-  - Stock (click a symbol): candle chart with 50/200-day averages, the valuation band prices (P/B, P/E or yield) and your buy zones drawn on, valuation table, fundamentals, add/delete zones, position-size calculator.
+  - Overview: IDX, US and crypto watchlists, mood, buy zones hit, screen matches, a portfolio summary.
+  - Portfolio: holdings, profit in rupiah, allocation, value history, against the market, forms to record trades and dividends.
+  - Calendar: your dividends for the next 90 days, rate decisions, data releases, holidays.
+  - Stock (click a symbol): candle chart with 50/200-day averages, the valuation band prices (P/B, P/E or yield) and your buy zones drawn on, valuation table, fundamentals (for a coin: its high and volatility), add/delete zones, position-size calculator.
   - Screens (try, save, delete rules), Compare (returns in IDR/USD/own currency with a growth chart), ETFs (profile and overlap), Status.
 - Pages read the database only, so they load fast and work while Yahoo is unreachable. "Build/Rebuild from Yahoo" on a stock page and the ETF page are the only parts that call Yahoo.
 - Only this computer can open it. To use it from your phone on home Wi-Fi, set `WEB_HOST=0.0.0.0` and `WEB_PASSWORD` in `.env`; it refuses to listen beyond this PC without a password. `WEB_ENABLED=false` turns it off. On its own: `python -m app.web`.
@@ -82,7 +87,7 @@ Moving to a server later
 5. The dashboard is published on the server's own localhost only. Open it through an SSH tunnel: `ssh -L 8000:127.0.0.1:8000 you@server`, then http://127.0.0.1:8000 on your PC.
 
 Daily digests
-- The worker sends an **IDX close digest** at 16:30 WIB and a **US close digest** at 17:00 New York time (about 05:00 WIB), Mon-Fri. Change the times with `DIGEST_IDX_TIME` / `DIGEST_US_TIME`.
+- The worker sends an **IDX close digest** at 16:30 WIB and a **US close digest** at 17:00 New York time (about 05:00 WIB), Mon-Fri, and a **crypto digest** every day at 07:45 WIB. Change the times with `DIGEST_IDX_TIME` / `DIGEST_US_TIME` / `DIGEST_CRYPTO_TIME`.
 - Each digest has a price table (holdings marked •), best/worst movers, signals (±5% day, RSI ≤30 / ≥70, volume ≥2× the 5-day average, new 52-week high/low) and USD/IDR.
 - If the closing bar isn't available yet, the worker retries 3 times, 20 minutes apart, then sends a one-line notice (holiday or late feed).
 - Preview without sending: `python -m app.jobs.digest --market IDX --dry-run`. On demand from Telegram: `/digest idx` or `/digest us`.
@@ -138,22 +143,91 @@ Portfolio vs the market
 - Your actual record comes from the value history the digests store, with buys, sales and dividends taken out (a time-weighted return), against the benchmarks over the same dates. It becomes the fairer comparison after a few weeks.
 - Holdings and SPY are dividend-adjusted; the IHSG index isn't, which favours your IDX holdings by about the index's dividend yield (2-3% a year). Both index series are already stored for the mood score.
 - Friday's US digest has a 📏 line with the month and year; the dashboard's Portfolio page has a chart of the past year and the full table.
+- Once you hold coins, Bitcoin joins the benchmarks and the blend at your crypto share.
+
+Crypto
+- Bitcoin (BTC), Ethereum (ETH) and Hyperliquid (HYPE) are on the watchlist as a third market, `CRYPTO`, priced in rupiah like on Indodax: Yahoo's USD daily close at that day's USD/IDR rate (Friday's rate over the weekend). Add another coin with `/watch SOL crypto [hold]`; stop one with `/unwatch HYPE`.
+- A coin's day is the UTC day (it ends at 07:00 WIB). The **crypto digest** goes out every day, weekends too, at 07:45 WIB (`DIGEST_CRYPTO_TIME`): prices and changes, the Crypto Fear & Greed Index, signals, how far each coin is below its high in rupiah, its 30-day volatility, and the Indodax price at that moment. The portfolio part appears once you hold a coin. With every coin unwatched, no crypto digest is sent.
+- `/price BTC` adds the distance from the high, volatility and the Indodax price now; `/sentiment crypto` shows the Fear & Greed score; `/compare BTC VOO 1y`, buy zones and `/addscreen name crypto RULE` work as for stocks (price fields only: coins have no fundamentals, valuation bands or dividends).
+- Record Indodax trades in coins and rupiah: `/buy BTC 0.005 1120000000`. In coin amounts a dot is always a decimal point. Without a fee the ledger assumes 0.3% a side, a rough Indodax figure; the fee on your receipt is better.
+- Sources, all free with no account: Yahoo (history back to 2014 for BTC, 2017 ETH, Nov 2024 HYPE), Indodax's public ticker and alternative.me's Fear & Greed Index. Hyperliquid's short history is flagged wherever long-run figures appear.
 
 Telegram commands
-- `/digest idx|us` latest close digest
-- `/fund BBCA` fundamentals and price snapshot
-- `/watch BBNI idx [etf] [hold]`, `/unwatch BBNI` manage the watchlist (checks Yahoo has data first)
-- `/screens` saved screens and fields · `/screen value_idx` or `/screen roe > 15 and pb < 2` run now
-- `/addscreen cheap_banks idx pb < 1.5 and roe > 12` save · `/delscreen cheap_banks` delete
-- `/sentiment` or `/sentiment idx` fear & greed score with each input
-- `/etf VOO`, `/overlap VOO QQQM`, `/compare BBCA VOO 1y` ETF details, ETF similarity, returns in IDR and USD
-- `/value BBCA` cheap or expensive vs its own history · `/zone`, `/zones`, `/delzone` buy zones · `/capital`, `/size` position size
-- `/portfolio` holdings and profit · `/buy`, `/sell`, `/div` record · `/txns`, `/deltxn` list or delete · `/price BBCA` quick quote
-- `/dividends` upcoming ex-dates and income · `/calendar [days]` rate decisions, US data, holidays · `/benchmark` vs IHSG and the S&P 500
-- `/portofolio` (old spelling) is the earlier AI swing-trade list, kept as it was
-- `/status` is everything running? last digests, newest prices, last backup
 
-Optional crypto module:
+Send `/help` (or `/start`) for this list in the bot; typing `/` shows a menu. `SYM` is a symbol on your watchlist (BBCA, VOO, BTC); arguments in `[brackets]` are optional. Amounts take `150jt`, `1.5m`, `7.500` (Indonesian thousands) or `0.005` (coins).
+
+📬 Daily digests
+
+| Command | What it does |
+|---|---|
+| `/digest idx\|us\|crypto` | Today's close digest, built now (e.g. `/digest crypto`) |
+| `/status` | Is everything running? Last digests, newest prices, last backup |
+
+💼 Your portfolio
+
+| Command | What it does |
+|---|---|
+| `/portfolio` | Holdings, profit in rupiah, allocation and concentration warnings |
+| `/buy SYM QTY PRICE [DATE]` | Record a buy. IDX in lots, US in shares, coins in coins: `/buy BBCA 10 7500`, `/buy BTC 0.005 1120000000` |
+| `/sell SYM QTY PRICE [DATE]` | Record a sale: `/sell VOO 1 640.5 2026-11-20` |
+| `/div SYM AMOUNT [DATE]` | Record a dividend received, the cash after tax: `/div BBCA 31500` |
+| `/txns [SYM]` · `/deltxn ID` | List transactions with their IDs · delete one |
+| `/benchmark` | Your portfolio against IHSG, the S&P 500 (and Bitcoin once you hold coins) |
+
+🔎 Prices and research
+
+| Command | What it does |
+|---|---|
+| `/price SYM` | Latest close, 52-week range, nearest buy zone, your position; for a coin also its high and the Indodax price now |
+| `/fund SYM` | Fundamentals: P/E, P/B, ROE, dividend yield |
+| `/value SYM` | Cheap or expensive against its own 5 years (P/B, P/E or yield) |
+| `/compare SYM SYM [1m\|3m\|6m\|1y\|2y\|ytd]` | Returns side by side in IDR and USD: `/compare BTC VOO 1y` |
+| `/etf SYM` · `/overlap ETF ETF` | ETF fees, holdings, sectors · how much two ETFs hold the same things |
+| `/sentiment [idx\|us\|crypto]` | Fear & greed score and what drives it |
+
+💰 Dividends and calendar
+
+| Command | What it does |
+|---|---|
+| `/dividends` | Upcoming ex-dates with the cash you'd get, and dividends waiting to be recorded |
+| `/calendar [DAYS]` | Rate decisions, US data, market holidays and your ex-dates (14 days, or e.g. `/calendar 30`) |
+
+👀 Watchlist and buy zones
+
+| Command | What it does |
+|---|---|
+| `/watch SYM idx\|us\|crypto [etf] [hold]` | Start tracking a symbol: `/watch BBNI idx`, `/watch SOL crypto` |
+| `/unwatch SYM` | Stop tracking it |
+| `/zone SYM LOW HIGH [note]` | A digest line when the price closes in this range: `/zone BBCA 5500 5950` |
+| `/zones` · `/delzone ID` | List your buy zones · delete one |
+
+🧮 Screens
+
+| Command | What it does |
+|---|---|
+| `/screens` | Saved screens and the fields rules can use |
+| `/screen NAME\|RULE` | Run one now: `/screen roe > 15 and pb < 2` |
+| `/addscreen NAME [idx\|us\|crypto] RULE` | Save one; its matches show in the digest: `/addscreen cheap_banks idx pb < 1.5` |
+| `/delscreen NAME` | Delete one |
+
+📐 Position size
+
+| Command | What it does |
+|---|---|
+| `/capital AMOUNT` | Your capital for sizing: `/capital 150jt` |
+| `/size SYM ENTRY STOP [RISK%] [MAX%]` | How much to buy so hitting the stop loses only your risk %: `/size BBCA 7500 7000` |
+
+🗄 Old swing-trade tools (kept, not in the menu)
+
+| Command | What it does |
+|---|---|
+| `/pending` | Old AI trade suggestions waiting for a decision |
+| `/portofolio` | Old AI swing trades that are active (note the spelling) |
+| `/reflect` | Critic Agent review; paid AI, off unless `AI_ENABLED=true` |
+
+The list lives in `app/help.py`; a test fails if a bot command is missing from it or from this README.
+
+Old AI crypto swing-trade module (paid AI, off by default; the crypto digest doesn't need it):
 
 ```bash
 python -m modules.crypto.run_daily_scan

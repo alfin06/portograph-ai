@@ -22,6 +22,8 @@ def stale_instruments(db: DBManager, market: str | None, today: date,
     cutoff = (today - timedelta(days=max_age_days)).isoformat()
     out = []
     for r in db.get_instruments(market=market):
+        if r["market"] == "CRYPTO":
+            continue   # coins have no company fundamentals
         latest = db.get_latest_fundamentals(r["symbol"])
         if latest is None or latest["as_of"] <= cutoff:
             out.append(Instrument(r["symbol"], r["market"], r["asset_type"], r["currency"]))
@@ -34,7 +36,7 @@ def run(db: DBManager | None = None, provider=None, market: str | None = None,
     today = today or date.today()
     if refetch_all:
         todo = [Instrument(r["symbol"], r["market"], r["asset_type"], r["currency"])
-                for r in db.get_instruments(market=market)]
+                for r in db.get_instruments(market=market) if r["market"] != "CRYPTO"]
     else:
         todo = stale_instruments(db, market, today)
     if not todo:

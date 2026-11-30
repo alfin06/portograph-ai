@@ -35,6 +35,8 @@ ALERT_COOLDOWN_HOURS = float(_env("ALERT_COOLDOWN_HOURS", "12") or 12)
 # --- Digests (HH:MM in each exchange's own time zone, Mon-Fri) ---
 DIGEST_IDX_TIME = _env("DIGEST_IDX_TIME", "16:30")  # Asia/Jakarta; IDX closes 16:00
 DIGEST_US_TIME = _env("DIGEST_US_TIME", "17:00")    # America/New_York; NYSE closes 16:00
+# Asia/Jakarta, every day; a coin's daily bar ends at midnight UTC (07:00 in Jakarta)
+DIGEST_CRYPTO_TIME = _env("DIGEST_CRYPTO_TIME", "07:45")
 
 # --- Crypto strategy parameters (used only by modules/crypto) ---
 STARTING_CAPITAL = 10_000_000.0  # IDR

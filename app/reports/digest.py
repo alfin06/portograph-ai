@@ -5,7 +5,7 @@ import pandas as pd
 
 from app.analytics.snapshot import Snapshot
 
-MARKET_TITLE = {"IDX": "🇮🇩 IDX close", "US": "🇺🇸 US close"}
+MARKET_TITLE = {"IDX": "🇮🇩 IDX close", "US": "🇺🇸 US close", "CRYPTO": "🪙 Crypto day close (UTC)"}
 
 
 def _price(v: float, currency: str) -> str:
@@ -33,7 +33,8 @@ MOOD_EMOJI = {"Extreme fear": "😱", "Fear": "😟", "Neutral": "😐", "Greed"
 
 
 def format_mood(mood, with_drivers: bool = True) -> str:
-    line = f"{MOOD_EMOJI[mood.label]} Mood <b>{mood.score:.0f}</b> · {mood.label}"
+    name = "Crypto Fear &amp; Greed" if mood.market == "CRYPTO" else "Mood"
+    line = f"{MOOD_EMOJI[mood.label]} {name} <b>{mood.score:.0f}</b> · {mood.label}"
     if mood.week_ago is not None:
         line += f" (1w ago {mood.week_ago:.0f})"
     drivers = mood.drivers() if with_drivers else []
@@ -126,20 +127,38 @@ def format_bench(bm) -> str:
     return "\n".join(lines) if len(lines) > 2 else ""
 
 
+def _juta(v: float) -> str:
+    return f"{v / 1e6:,.1f}jt" if v >= 1e6 else f"{v / 1e3:,.0f}rb"
+
+
+def format_coins(coins) -> str:
+    """Distance from the high, recent volatility and the Indodax price, per coin."""
+    lines = ["<b>🪙 Coins</b> (rupiah)"]
+    for c in coins:
+        vol = f" · 30d volatility {c.vol_30d:.0f}%/yr" if c.vol_30d is not None else ""
+        high = "at its high" if c.from_high_pct > -0.05 else f"{abs(c.from_high_pct):.0f}% below its high ({c.high_date:%b %Y})"
+        now = f" · Indodax now Rp {c.indodax:,.0f}" if c.indodax else ""
+        young = f" · only {c.years:.1f}y of history" if c.young else ""
+        lines.append(f"• <b>{escape(c.symbol)}</b> {high}{vol}{now}{young}")
+    return "\n".join(lines)
+
+
 def format_digest(market: str, snaps: list[Snapshot], session_date: pd.Timestamp,
                   fx: tuple[float | None, float | None] = (None, None), screens=None,
-                  mood=None, zones=None, portfolio=None, coming=None, bench=None) -> str:
+                  mood=None, zones=None, portfolio=None, coming=None, bench=None, coins=None) -> str:
     title = f"<b>{MARKET_TITLE.get(market, market)} · {session_date:%a %d %b %Y}</b>"
     if not snaps:
         return f"{title}\nNo price data for this market. Check the watchlist or the data feed."
 
     # Monospace table; kept narrow so it fits a phone screen without wrapping
-    rows = [f"{'':1}{'SYM':<6}{'Close':>10}{'1D':>7}{'1M':>7}{'RSI':>4}"]
+    coin_table = market == "CRYPTO"   # rupiah coin prices are long: show them in juta
+    rows = [f"{'':1}{'SYM':<6}{'Close Rp' if coin_table else 'Close':>10}{'1D':>7}{'1M':>7}{'RSI':>4}"]
     for s in sorted(snaps, key=lambda s: (not s.is_holding, s.symbol)):
         rsi = "-" if s.rsi is None else f"{s.rsi:.0f}"
         stale = "" if s.date == session_date else "†"
+        close = _juta(s.close) if coin_table else _price(s.close, s.currency)
         rows.append(
-            f"{'•' if s.is_holding else ' '}{s.symbol + stale:<6}{_price(s.close, s.currency):>10}"
+            f"{'•' if s.is_holding else ' '}{s.symbol + stale:<6}{close:>10}"
             f"{_pct(s.chg_1d):>7}{_pct(s.chg_1m):>7}{rsi:>4}"
         )
     parts = [title]
@@ -166,6 +185,9 @@ def format_digest(market: str, snaps: list[Snapshot], session_date: pd.Timestamp
             f"• <b>{escape(sym)}</b> {escape(sig)}" for sym, sig in signals))
     else:
         parts.append("No signals today.")
+
+    if coins:
+        parts.append(format_coins(coins))
 
     if zones:
         parts.append(format_zones(zones))

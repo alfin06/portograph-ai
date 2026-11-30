@@ -10,6 +10,30 @@ log = logging.getLogger(__name__)
 GAP_LOOKBACK_ROWS = 5  # only patch blank closes this recent; older gaps are real holidays
 
 
+FX_SPIKE_PCT = 2.0    # a day this far from both neighbours, which agree, is a bad tick
+
+
+def clean_fx(s: pd.Series) -> pd.Series:
+    """Yahoo's FX series sometimes has a weekend row (the market is shut) and one-day
+    spikes that reverse the next day (e.g. USD/IDR 18,243 -> 17,708 -> 18,375). Weekend
+    rows are dropped; a spike is replaced by the day before's rate. A spike on the newest day can't be
+    told from a real move yet, so it stays until the next day's rate arrives; then the
+    stored bad value is overwritten."""
+    s = s.dropna()
+    s = s[s.index.day_of_week < 5]
+    if len(s) < 3:
+        return s
+    prev, nxt = s.shift(1), s.shift(-1)
+    d_prev, d_next = (s / prev - 1) * 100, (s / nxt - 1) * 100
+    calm = ((nxt / prev - 1).abs() * 100) < FX_SPIKE_PCT / 2
+    spike = calm & (d_prev.abs() > FX_SPIKE_PCT) & (d_next.abs() > FX_SPIKE_PCT) & (d_prev * d_next > 0)
+    if spike.any():
+        log.warning("Replaced FX spike(s) on %s with the day before", ", ".join(f"{d:%Y-%m-%d}" for d in s.index[spike]))
+    out = s.copy()
+    out[spike] = prev[spike]
+    return out
+
+
 class YahooProvider:
     name = "yahoo"
 
@@ -104,4 +128,4 @@ class YahooProvider:
         if raw is None or raw.empty:
             return pd.Series(dtype=float, name=pair)
         df = raw[ysym] if isinstance(raw.columns, pd.MultiIndex) else raw
-        return normalize_ohlcv(df)["Close"].rename(pair.upper())
+        return clean_fx(normalize_ohlcv(df)["Close"].rename(pair.upper()))

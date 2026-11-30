@@ -153,6 +153,8 @@ def run_screens(db, market: str, snaps: list[Snapshot], today: str,
     metrics = collect_metrics(db, snaps)
     results = []
     for sc in db.get_screens(market=market):
+        if market == "CRYPTO" and sc["market"] != "CRYPTO":
+            continue   # all-market screens are about company numbers coins don't have
         res = ScreenResult(sc["name"], sc["rule"])
         try:
             rule = parse_rule(sc["rule"])

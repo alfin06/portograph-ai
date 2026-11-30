@@ -65,39 +65,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_owner(update):
         log.warning("Ignored /start from unauthorized chat %s", chat_id)
         return
-    await update.message.reply_text(
-        f"🤖 Welcome to PortoGraph AI!\n\n"
-        f"Commands:\n"
-        f"/pending - Trades waiting for execution\n"
-        f"/portfolio - Your holdings, profit and allocation\n"
-        f"/buy, /sell SYM QTY PRICE [DATE] - Record a trade (IDX in lots)\n"
-        f"/div SYM AMOUNT [DATE] - Record a dividend\n"
-        f"/txns [SYM], /deltxn ID - List or delete transactions\n"
-        f"/price SYM - Latest close, zone and your position\n"
-        f"/dividends - Upcoming ex-dates and income for your holdings\n"
-        f"/calendar - Rate decisions, US data, market holidays\n"
-        f"/benchmark - Your portfolio vs IHSG and the S&P 500\n"
-        f"/portofolio - Old AI swing trades (ACTIVE)\n"
-        f"/reflect - Critic Agent analysis (paid AI, {'on' if config.AI_ENABLED else 'switched off'})\n"
-        f"/digest idx|us - Latest market close digest\n"
-        f"/fund SYM - Fundamentals for a watched symbol\n"
-        f"/watch SYM idx|us [etf] [hold] - Add to watchlist\n"
-        f"/unwatch SYM - Stop tracking\n"
-        f"/screens - Saved screens and rule fields\n"
-        f"/screen NAME|RULE - Run a screen now\n"
-        f"/addscreen NAME [idx|us] RULE - Save a screen\n"
-        f"/delscreen NAME - Delete a screen\n"
-        f"/sentiment [idx|us] - Fear & greed score\n"
-        f"/etf SYM - ETF fees, holdings, sectors\n"
-        f"/overlap ETF1 ETF2 - How similar two ETFs are\n"
-        f"/compare SYM SYM [1m|3m|6m|1y|2y|ytd] - Returns in IDR and USD\n"
-        f"/value SYM - Cheap or expensive vs its own 5 years\n"
-        f"/zone SYM LOW HIGH [note] - Buy-zone alert in the digest\n"
-        f"/zones, /delzone ID - List or delete zones\n"
-        f"/capital AMOUNT - Your capital for sizing (e.g. 150jt)\n"
-        f"/size SYM ENTRY STOP [RISK%] [MAX%] - How many lots\n"
-        f"/status - Last digests, latest prices, backups"
-    )
+    from app.help import help_text
+    await _reply(update, help_text(), parse_mode="HTML")
 
 @owner_only
 async def pending_trades(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -252,8 +221,8 @@ async def digest_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from app.notify.telegram import split_message
 
     market = (context.args[0].upper() if context.args else "IDX")
-    if market not in ("IDX", "US"):
-        await _reply(update, "Usage: /digest idx  or  /digest us")
+    if market not in digest.MARKETS:
+        await _reply(update, "Usage: /digest idx, /digest us or /digest crypto")
         return
     await _notice(update, f"⏳ Building {market} digest...")
     collector = _Collector()
@@ -311,6 +280,21 @@ def _text_command(fn, needs_args=True, slow=False):
     return handler
 
 
+async def _set_menu(app):
+    """Fill Telegram's / menu from app.help, shown only in the owner's chat (other people
+    who find the bot see no command list, and get no answers anyway)."""
+    from telegram import BotCommand, BotCommandScopeChat
+    from app.help import menu
+    owner = str(TELEGRAM_CHAT_ID).strip()
+    if not owner:
+        return
+    try:
+        await app.bot.set_my_commands([BotCommand(c, d) for c, d in menu()],
+                                      scope=BotCommandScopeChat(int(owner)))
+    except Exception as e:   # the menu is a convenience; the bot works without it
+        log.warning("Could not set the command menu: %s", e)
+
+
 async def _on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
     """One line per error instead of a full traceback for routine network drops."""
     err = context.error
@@ -364,11 +348,12 @@ def main():
     app = (Application.builder().token(TOKEN)
            .connect_timeout(20).read_timeout(30).write_timeout(30).pool_timeout(30)
            .get_updates_connect_timeout(20).get_updates_read_timeout(40)
+           .post_init(_set_menu)
            .build())
     app.add_error_handler(_on_error)
     
     # Register handlers
-    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler(["start", "help"], start))
     app.add_handler(CommandHandler("pending", pending_trades))
     app.add_handler(CommandHandler("portofolio", portofolio))
     app.add_handler(CommandHandler("reflect", reflect))

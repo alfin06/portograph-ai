@@ -45,7 +45,7 @@
 </div>
 
 <div class="grid">
-  {% if inst.asset_type != 'ETF' %}
+  {% if inst.asset_type not in ('ETF', 'COIN') %}
   <div class="card">
     <h3>Valuation vs its own history</h3>
     {% if readings %}
@@ -90,8 +90,21 @@
   {% endif %}
 
   <div class="card">
+    {% if coin %}
+    <h3>Coin</h3>
+    <dl class="kv">
+      <dt>From its high</dt><dd class="{{ coin.from_high_pct|tone }}">{{ coin.from_high_pct|pct(0) }} <span class="muted small">(high {{ coin.high|price('IDR') }}, {{ coin.high_date|date('%d %b %Y') }})</span></dd>
+      <dt>30-day volatility</dt><dd>{{ coin.vol_30d|num(0, '% a year') }}</dd>
+      <dt>History stored</dt><dd>{{ coin.years|num(1, ' years') }}</dd>
+    </dl>
+    <p class="small muted">Prices are Yahoo's USD price at each day's USD/IDR rate, so the high is the high in rupiah.
+      Indodax prices can differ a little; /price in Telegram shows the Indodax price now.
+      {% if coin.young %}Short history: long-run figures are thin.{% endif %} Coins have no earnings or book value,
+      so there are no valuation bands.</p>
+    {% else %}
     <h3>Fundamentals</h3>
-    {% if fund %}
+    {% endif %}
+    {% if coin %}{% elif fund %}
     <dl class="kv">
       <dt>P/E</dt><dd>{{ fund.pe|num }}</dd><dt>Forward P/E</dt><dd>{{ fund.forward_pe|num }}</dd>
       <dt>P/B</dt><dd>{{ fund.pb|num(2) }}</dd><dt>ROE</dt><dd>{{ fund.roe|num(1, '%') }}</dd>

@@ -16,10 +16,12 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
-LOT = {"IDX": 100, "US": 1}
+LOT = {"IDX": 100, "US": 1, "CRYPTO": 1}
 # Typical broker fees when you don't give one: IDX buy ~0.15%, sell ~0.25% (includes the
 # 0.1% sales tax). US brokers for retail mostly charge nothing per trade.
-DEFAULT_FEE_PCT = {("IDX", "BUY"): 0.15, ("IDX", "SELL"): 0.25, ("US", "BUY"): 0.0, ("US", "SELL"): 0.0}
+DEFAULT_FEE_PCT = {("IDX", "BUY"): 0.15, ("IDX", "SELL"): 0.25, ("US", "BUY"): 0.0, ("US", "SELL"): 0.0,
+                   # a rough Indodax taker fee with tax; use the fee on your receipt when you can
+                   ("CRYPTO", "BUY"): 0.3, ("CRYPTO", "SELL"): 0.3}
 EPS = 1e-9
 
 # Concentration warnings: one stock above this share of the portfolio (ETFs are spread
@@ -152,6 +154,15 @@ class Portfolio:
         return self.unrealised_idr + self.realised_idr + self.income_idr
 
 
+def qty_text(shares: float, market: str, symbol: str = "", short: bool = False) -> str:
+    """Holding size the way you'd say it: IDX in lots, US in shares, coins by name."""
+    if market == "IDX":
+        return f"{shares / LOT['IDX']:,.0f}{'lot' if short else ' lots'}"
+    if market == "CRYPTO":
+        return f"{shares:.6g}" if short else f"{shares:,.8g} {symbol}".strip()
+    return f"{shares:,.4g}{'sh' if short else ' shares'}"
+
+
 # --- the ledger -----------------------------------------------------------------------
 def _fx(txn: dict, fallback: float | None) -> float:
     if txn.get("currency", "IDR") == "IDR":
@@ -203,6 +214,8 @@ def replay(transactions: list[dict], usdidr: float | None = None) -> dict[str, P
 
 
 def _qty(shares: float, market: str) -> str:
+    if market == "CRYPTO":
+        return f"{shares:,.8g} coins"
     lot = LOT.get(market, 1)
     if lot > 1 and abs(shares / lot - round(shares / lot)) < EPS:
         return f"{shares / lot:,.0f} lots"

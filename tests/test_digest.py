@@ -226,13 +226,16 @@ class FakeScheduler:
         self.jobs.append((trigger, kw))
 
 
-def test_worker_schedules_both_markets_in_exchange_time(db):
+def test_worker_schedules_each_market_in_its_own_time(db):
     sched = FakeScheduler()
     Worker(scheduler=sched, db=db).schedule()
     by_id = {kw["id"]: trig for trig, kw in sched.jobs}
-    assert set(by_id) == {"digest_IDX", "digest_US", "catch_up", "backup"}
+    assert set(by_id) == {"digest_IDX", "digest_US", "digest_CRYPTO", "catch_up", "backup"}
     assert str(by_id["digest_IDX"].timezone) == "Asia/Jakarta"
     assert str(by_id["digest_US"].timezone) == "America/New_York"
+    assert str(by_id["digest_CRYPTO"].timezone) == "Asia/Jakarta"
+    assert str(by_id["digest_CRYPTO"].fields[4]) == "*"        # every day, weekends too
+    assert str(by_id["digest_IDX"].fields[4]) == "mon-fri"
 
 
 def test_worker_retries_then_gives_up(monkeypatch, db):
