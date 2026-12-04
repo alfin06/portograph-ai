@@ -1071,11 +1071,13 @@ def cmd_dividends(db, args: list[str] | None = None, provider=None, today=None) 
         lines.append("\n<b>Went ex while you held it; record the cash when it arrives</b>")
         for e in cal["to_record"]:
             lines.append(f"{div_line(e, with_cum=False)}\n  <code>{escape(record_hint(e))}</code>")
-    income = [r for r in dv.yearly_income(db, today=today) if r["gross_idr"] > 0]
+    income = [r for r in dv.year_to_date_income(db, today=today) if r["gross_idr"] > 0]
     if income:
         total = sum(r["gross_idr"] for r in income)
         net = sum(r["net_idr"] for r in income)
-        lines.append(f"\nLast 12 months' dividends on what you hold now: {_idr_short(total)} a year "
+        from datetime import date
+        year = (today or date.today()).year
+        lines.append(f"\nDividends gone ex in {year} so far, on what you hold now: {_idr_short(total)} "
                      f"(≈ {_idr_short(net)} after tax)")
         lines.append(escape(" · ".join(f"{r['symbol']} {_idr_short(r['gross_idr'])}" for r in income[:6])))
     if failed:

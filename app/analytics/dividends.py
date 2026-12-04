@@ -155,17 +155,18 @@ def calendar(db, today: date | None = None, days: int = LOOKAHEAD_DAYS,
     return {"upcoming": upcoming, "to_record": to_record}
 
 
-def yearly_income(db, today: date | None = None) -> list[dict]:
-    """Per holding: dividends per share over the last 12 months x shares held now, in IDR,
-    and as a % of what you paid (yield on cost). A rough guide to a year's income."""
+def year_to_date_income(db, today: date | None = None) -> list[dict]:
+    """Per holding: dividends per share with an ex-date from 1 January of this year up to
+    today, x shares held now, in IDR, and as a % of what you paid (yield on cost)."""
     today = today or date.today()
     usdidr = db.get_latest_fx("USDIDR") or 0.0
-    since = (today - timedelta(days=365)).isoformat()
+    since = date(today.year, 1, 1).isoformat()
     out = []
     for sym, p in pf.replay(db.get_transactions(), usdidr).items():
         if not p.open:
             continue
-        per_share = sum(r["amount"] or 0 for r in db.get_dividends(sym, since=since) if r["ex_date"] < today.isoformat())
+        per_share = sum(r["amount"] or 0 for r in db.get_dividends(sym, since=since)
+                        if since <= r["ex_date"] <= today.isoformat())
         fx = 1.0 if p.currency == "IDR" else usdidr
         gross_idr = per_share * p.shares * fx
         out.append({"symbol": sym, "currency": p.currency, "per_share": per_share, "gross_idr": gross_idr,

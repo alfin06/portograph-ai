@@ -333,9 +333,9 @@ def calendar_page(db, today: date | None = None) -> dict:
              for e in cal["upcoming"]]
     for r in sorted(rows, key=lambda r: (r["day"], r["kind"] != "dividend")):
         months.setdefault(f"{r['day']:%B %Y}", []).append(r)
-    income = [r for r in dv.yearly_income(db, today=today) if r["gross_idr"] > 0]
+    income = [r for r in dv.year_to_date_income(db, today=today) if r["gross_idr"] > 0]
     fetched = [db.get_setting(f"dividends_fetched:{i['symbol']}") for i in db.get_instruments() if i["is_holding"]]
-    return {"months": months, "upcoming": cal["upcoming"], "to_record": cal["to_record"], "income": income,
+    return {"months": months, "upcoming": cal["upcoming"], "to_record": cal["to_record"], "income": income, "income_year": today.year,
             "income_total": sum(r["gross_idr"] for r in income), "income_net": sum(r["net_idr"] for r in income),
             "today": today, "days": CAL_DAYS, "notes": meta.get("notes", []), "sources": meta.get("sources", {}),
             "covered_until": mc.covered_until(events), "stale": mc.needs_update(events, today),

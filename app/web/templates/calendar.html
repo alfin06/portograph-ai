@@ -83,12 +83,12 @@
   </div>
 
   <div class="card">
-    <h3>Dividend income</h3>
+    <h3>Dividend income {{ income_year }}</h3>
     {% if income %}
-    <p>About <b>{{ income_total|idr }}</b> a year before tax (≈ {{ income_net|idr }} after),
-      at the last 12 months' dividends on what you hold now.</p>
+    <p><b>{{ income_total|idr }}</b> before tax (≈ {{ income_net|idr }} after): dividends that went ex
+      from 1 Jan {{ income_year }} to today, on what you hold now.</p>
     <table class="data">
-      <thead><tr><th>Symbol</th><th class="r">Per year</th><th class="r">Yield on cost</th></tr></thead>
+      <thead><tr><th>Symbol</th><th class="r">{{ income_year }} so far</th><th class="r">Yield on cost</th></tr></thead>
       <tbody>
       {% for r in income %}
       <tr><td><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a></td><td class="r">{{ r.gross_idr|idr }}</td>
@@ -98,7 +98,7 @@
     </table>
     <p class="small muted">Past dividends, not a forecast: companies change their payouts, and commodity
       stocks (coal) swing with prices.</p>
-    {% else %}<p class="muted">No dividend history stored for your holdings yet.</p>{% endif %}
+    {% else %}<p class="muted">No dividends from your holdings have gone ex in {{ income_year }} yet.</p>{% endif %}
   </div>
 </div>
 

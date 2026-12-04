@@ -99,22 +99,23 @@ def test_to_record_needs_shares_before_ex_date_and_clears(hdb):
     assert dv.calendar(hdb, today=TODAY)["to_record"] == []
 
 
-def test_yearly_income(hdb):
-    hdb.save_dividends("BBRI", [("2025-12-30", 137.0), ("2026-04-21", 209.0), ("2024-04-01", 999.0)],
-                       "yahoo", "2026-11-28")
-    r = next(x for x in dv.yearly_income(hdb, today=TODAY) if x["symbol"] == "BBRI")
-    assert r["per_share"] == pytest.approx(346.0)
-    assert r["gross_idr"] == pytest.approx(346 * 2000)
-    assert r["yield_on_cost"] == pytest.approx(346 * 2000 / 8_000_000 * 100)
+def test_year_to_date_income(hdb):
+    # last year's December payment and an announced future date are both left out
+    hdb.save_dividends("BBRI", [("2025-12-30", 137.0), ("2026-04-21", 209.0), ("2026-11-28", 50.0),
+                                ("2026-12-20", 77.0), ("2024-04-01", 999.0)], "yahoo", "2026-11-28")
+    r = next(x for x in dv.year_to_date_income(hdb, today=TODAY) if x["symbol"] == "BBRI")
+    assert r["per_share"] == pytest.approx(259.0)                       # 209 + 50 (ex today counts)
+    assert r["gross_idr"] == pytest.approx(259 * 2000)
+    assert r["yield_on_cost"] == pytest.approx(259 * 2000 / 8_000_000 * 100)
 
 
 def test_dividends_command(hdb):
-    fake = FakeDivs({"BBCA.JK": [("2025-12-03", 55.0), ("2026-11-30", 35.0)], "BBRI.JK": [("2025-12-30", 137.0)],
-                     "VOO": []})
+    fake = FakeDivs({"BBCA.JK": [("2025-12-03", 55.0), ("2026-11-30", 35.0)],
+                     "BBRI.JK": [("2025-12-30", 137.0), ("2026-04-21", 209.0)], "VOO": []})
     out = c.cmd_dividends(hdb, [], provider=fake, today=TODAY)
     assert "BBCA" in out and "Mon 30 Nov" in out and "own it by the close of Fri 27 Nov" in out
     assert "~30 Dec?" in out and "estimate" in out
-    assert "a year" in out
+    assert "gone ex in 2026 so far" in out
 
 
 # --- macro calendar ------------------------------------------------------------------------
