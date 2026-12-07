@@ -18,7 +18,7 @@ Folder structure
   - `app/reports/`: message formatting; `app/notify/`: Telegram push
   - `app/worker.py`: scheduler that sends the daily close digests, catches up after sleep, backs up the DB
   - `app/web/`: the web dashboard (FastAPI + Jinja2 + HTMX, charts with TradingView Lightweight Charts, vendored in `app/web/static/vendor`)
-  - `app/run.py`: starts and supervises the bot, worker and dashboard (same entry point on this PC and in Docker)
+  - `app/run.py`: starts and supervises the bot, worker and dashboard (same entry point on your PC and in Docker)
   - `app/symbols.py`: symbol mapping (BBCA -> BBCA.JK, FX pairs)
 - **agents/**: Critic Agent behind the old `/reflect` (paid AI, off by default)
 - **core/**: config and the Telegram bot ([core/telegram_bot.py](core/telegram_bot.py))
@@ -62,11 +62,11 @@ Web dashboard
   - Stock (click a symbol): candle chart with 50/200-day averages, the valuation band prices (P/B, P/E or yield) and your buy zones drawn on, valuation table, fundamentals (for a coin: its high and volatility), add/delete zones, position-size calculator.
   - Screens (try, save, delete rules), Compare (returns in IDR/USD/own currency with a growth chart), ETFs (profile and overlap), Status.
 - Pages read the database only, so they load fast and work while Yahoo is unreachable. "Build/Rebuild from Yahoo" on a stock page and the ETF page are the only parts that call Yahoo.
-- Only this computer can open it. To use it from your phone on home Wi-Fi, set `WEB_HOST=0.0.0.0` and `WEB_PASSWORD` in `.env`; it refuses to listen beyond this PC without a password. `WEB_ENABLED=false` turns it off. On its own: `python -m app.web`.
+- Only the PC it runs on can open it. To use it from your phone on home Wi-Fi, set `WEB_HOST=0.0.0.0` and `WEB_PASSWORD` in `.env`; it refuses to listen beyond your PC without a password. `WEB_ENABLED=false` turns it off. On its own: `python -m app.web`.
 - Security: forms only accept requests from the dashboard's own pages, other websites can't load or embed it, and wrong passwords lock you out for 15 minutes after 10 tries. Details and limits in [SECURITY.md](SECURITY.md).
 - Lock `.env`, the database and logs to your Windows account: `powershell -ExecutionPolicy Bypass -File scripts\windows\lock-down-files.ps1`
 
-Running it on this PC
+Running it on your PC
 - `python -m app.run` starts the Telegram bot, the digest worker and the web dashboard as separate processes, restarts any that crashes, and writes `logs/bot.log`, `logs/worker.log`, `logs/web.log`, `logs/run.log`. `--status` shows what's running; `--stop` shuts it down cleanly. It refuses to start a second copy.
 - Start automatically at logon, hidden, no admin needed:
 
@@ -80,7 +80,7 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\install-autostart.ps1 -
 - `/status` in Telegram shows the last digest per market, the newest stored prices and the last backup.
 
 Moving to a server later
-1. On this PC: `python -m app.backup --out <folder>`, then `scripts\windows\uninstall-autostart.ps1` so two bots don't run at once.
+1. On your PC: `python -m app.backup --out <folder>`, then `scripts\windows\uninstall-autostart.ps1` so two bots don't run at once.
 2. On the server (Linux with Docker): clone the repo, copy `.env` next to `docker-compose.yml`, and copy the backup to `data/portograph.db`.
 3. Add `WEB_PASSWORD` to `.env` (the container's dashboard won't start without one).
 4. `docker compose up -d --build`. Same code, same command (`python -m app.run`); the database, backups and logs live in `data/`. Logs: `docker compose logs -f`.
@@ -234,16 +234,14 @@ python -m modules.crypto.run_daily_scan
 python -m modules.crypto.price_watcher
 ```
 
-Notes & tips
-- Keep `dynamic_rules.json` under version control to track rule changes.
-- Use the Critic Agent via Telegram (`/reflect`) to propose rule updates and review them before committing.
+Notes
 - Paid AI calls are switched off by default. `/reflect` and the crypto screener (`modules/crypto`) are the only parts that call the AI model (Forge / TensorBlock); they refuse to run until you set `AI_ENABLED=true` in `.env` and restart. Everything else (digests, portfolio, dashboard, other commands) uses no AI model.
 - Once `TELEGRAM_CHAT_ID` is set, the bot ignores every other chat.
 
 Troubleshooting
-- If the bot doesn't connect: verify `TELEGRAM_BOT_TOKEN` and ensure network outbound connections are allowed.
-- If chat id is missing: start the bot, send `/start` to your bot, then check logs for the printed chat id.
-- Missing dependencies: re-run `pip install -r requirements.txt` or confirm your virtual environment is active.
+- If the bot doesn't connect: check `TELEGRAM_BOT_TOKEN` and that the PC can reach Telegram.
+- If the chat ID is missing: start the bot and send it `/start`; it replies with your chat ID.
+- Missing dependencies: re-run `pip install -r requirements.txt` with the virtual environment active.
 
 Disclaimer
-- This project is provided for personal and research use only. It is not intended for commercial use, distribution, or deployment. Trading carries risk — validate backtests before using real capital.
+- For personal research only, not investment advice and not for commercial use. Investing carries risk.
