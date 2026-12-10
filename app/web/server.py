@@ -181,8 +181,9 @@ def create_app(db=None, funds_provider=None, val_provider=None, fx_provider=None
         return page(request, "portfolio.html", nav="portfolio", **views.portfolio(get_db()))
 
     @app.get("/calendar", response_class=HTMLResponse)
-    def calendar(request: Request):
-        return page(request, "calendar.html", nav="calendar", **views.calendar_page(get_db()))
+    def calendar(request: Request, year: str = ""):
+        y = int(year) if year.isdigit() and len(year) == 4 else None   # anything else: newest year
+        return page(request, "calendar.html", nav="calendar", **views.calendar_page(get_db(), year=y))
 
     @app.get("/healthz")
     def healthz():

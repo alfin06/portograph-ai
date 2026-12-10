@@ -156,6 +156,27 @@ def calendar(db, today: date | None = None, days: int = LOOKAHEAD_DAYS,
     return {"upcoming": upcoming, "to_record": to_record}
 
 
+def received_by_year(db) -> dict[int, dict]:
+    """Dividends recorded with /div, grouped by the year the cash arrived, newest year
+    first: {year: {"rows": [...oldest first], "total_idr", "by_symbol": [(sym, idr)]}}.
+    US amounts are converted at the USD/IDR rate stored with each payment."""
+    out: dict[int, dict] = {}
+    for t in db.get_transactions():
+        if t["kind"] != "DIV":
+            continue
+        day = date.fromisoformat(t["date"])
+        amount = t["amount"] or 0.0
+        idr = amount * (1.0 if (t.get("currency") or "IDR") == "IDR" else (t.get("fx_idr") or 0.0))
+        y = out.setdefault(day.year, {"rows": [], "total_idr": 0.0, "by_symbol": {}})
+        y["rows"].append({"id": t["id"], "date": day, "symbol": t["symbol"], "currency": t.get("currency") or "IDR",
+                          "amount": amount, "amount_idr": idr})
+        y["total_idr"] += idr
+        y["by_symbol"][t["symbol"]] = y["by_symbol"].get(t["symbol"], 0.0) + idr
+    for y in out.values():
+        y["by_symbol"] = sorted(y["by_symbol"].items(), key=lambda kv: -kv[1])
+    return dict(sorted(out.items(), reverse=True))
+
+
 def year_to_date_income(db, today: date | None = None) -> list[dict]:
     """Per holding: dividends per share with an ex-date from 1 January of this year up to
     today, x shares held now, in IDR, and as a % of what you paid (yield on cost)."""

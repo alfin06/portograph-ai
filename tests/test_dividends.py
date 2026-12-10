@@ -192,3 +192,26 @@ def test_idx_dividend_tax_can_be_zero(monkeypatch):
     monkeypatch.setitem(dv.TAX_PCT, "IDR", 0.0)
     e = dv.DividendEvent("BBCA", "IDX", "IDR", date(2026, 11, 30), 35.0, "to_record", 33900.0, "")
     assert e.net == pytest.approx(35 * 33900)
+
+
+def test_received_by_year(hdb):
+    c.cmd_div(hdb, ["BBRI", "3973000", "2026-01-15"], today=TODAY)
+    c.cmd_div(hdb, ["BBCA", "8682900", "2026-04-08"], today=TODAY)
+    c.cmd_div(hdb, ["BBRI", "1000000", "2025-05-08"], today=TODAY)
+    got = dv.received_by_year(hdb)
+    assert list(got) == [2026, 2025]                                    # newest year first
+    y = got[2026]
+    assert [r["symbol"] for r in y["rows"]] == ["BBRI", "BBCA"]          # oldest payment first
+    assert y["total_idr"] == pytest.approx(3973000 + 8682900)
+    assert y["by_symbol"][0] == ("BBCA", pytest.approx(8682900))
+
+
+def test_received_table_on_calendar_page(hdb):
+    c.cmd_div(hdb, ["BBRI", "3973000", "2026-01-15"], today=TODAY)
+    c.cmd_div(hdb, ["BBRI", "1000000", "2025-05-08"], today=TODAY)
+    client = TestClient(create_app(db=hdb, extra_hosts=["testserver"], div_provider=FakeDivs({})))
+    html = client.get("/calendar").text
+    assert "Dividends received 2026" in html and "3,973,000" in html and "/calendar?year=2025" in html
+    html = client.get("/calendar?year=2025").text
+    assert "Dividends received 2025" in html and "1,000,000" in html and "3,973,000" not in html
+    assert "Dividends received 2026" in client.get("/calendar?year=<b>").text   # junk falls back

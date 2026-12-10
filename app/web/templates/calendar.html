@@ -102,6 +102,34 @@
   </div>
 </div>
 
+<div class="card" id="received">
+  <div class="page-head">
+    <h3>Dividends received {{ received_year }}</h3>
+    {% if received_years|length > 1 %}
+    <nav class="small" aria-label="Year">
+      {% for y in received_years %}{% if y == received_year %}<b>{{ y }}</b>{% else %}<a href="/calendar?year={{ y }}#received">{{ y }}</a>{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
+    </nav>
+    {% endif %}
+  </div>
+  {% if received %}
+  <p><b>{{ received.total_idr|idr }}</b> received in {{ received.rows|length }} payment{{ '' if received.rows|length == 1 else 's' }}:
+    {% for sym, amt in received.by_symbol %}<a href="/stock/{{ sym }}">{{ sym }}</a> {{ amt|idr }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Received</th><th>Symbol</th><th class="r">Amount (IDR)</th></tr></thead>
+    <tbody>
+    {% for r in received.rows %}
+    <tr><td>{{ r.date|date('%d %b %Y') }}</td><td><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a></td>
+      <td class="r">{{ r.amount_idr|num(0) }}{% if r.currency != 'IDR' %} <span class="small muted">({{ r.amount|num(2) }} {{ r.currency }})</span>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><th colspan="2">Total {{ received_year }}</th><th class="r">{{ received.total_idr|num(0) }}</th></tr></tfoot>
+  </table>
+  </div>
+  <p class="small muted">The cash you recorded with /div or the forms on this page and the Portfolio page, by the date it arrived.</p>
+  {% else %}<p class="muted">No dividends recorded yet. Record each payment when it arrives, with /div or the form above.</p>{% endif %}
+</div>
+
 <details class="small muted">
   <summary>Where the dates come from</summary>
   <ul>

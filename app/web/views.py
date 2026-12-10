@@ -320,10 +320,12 @@ def portfolio(db, today: date | None = None) -> dict:
 CAL_DAYS = 90
 
 
-def calendar_page(db, today: date | None = None) -> dict:
+def calendar_page(db, today: date | None = None, year: int | None = None) -> dict:
     from app.analytics import dividends as dv
     from app.analytics import macro_calendar as mc
     today = today or date.today()
+    received = dv.received_by_year(db)
+    received_year = year if year in received else next(iter(received), today.year)
     cal = dv.calendar(db, today=today, days=CAL_DAYS)
     events, meta = mc.load()
     months: dict[str, list] = {}
@@ -336,6 +338,8 @@ def calendar_page(db, today: date | None = None) -> dict:
     income = [r for r in dv.year_to_date_income(db, today=today) if r["gross_idr"] > 0]
     fetched = [db.get_setting(f"dividends_fetched:{i['symbol']}") for i in db.get_instruments() if i["is_holding"]]
     return {"months": months, "upcoming": cal["upcoming"], "to_record": cal["to_record"], "income": income, "income_year": today.year,
+            "received_years": list(received), "received_year": received_year,
+            "received": received.get(received_year),
             "income_total": sum(r["gross_idr"] for r in income), "income_net": sum(r["net_idr"] for r in income),
             "today": today, "days": CAL_DAYS, "notes": meta.get("notes", []), "sources": meta.get("sources", {}),
             "covered_until": mc.covered_until(events), "stale": mc.needs_update(events, today),
