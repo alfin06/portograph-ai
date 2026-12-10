@@ -7,16 +7,17 @@
                since; the cash usually arrives 2-4 weeks later (IDX), then /div records it
 
 To get a dividend you must own the shares at the close of the trading day BEFORE the
-ex-date. Amounts are before tax: Indonesia withholds 10% on IDX dividends for individuals,
-and the US withholds 15% on US ETF dividends for Indonesian residents with a W-8BEN form
+ex-date. Amounts are before tax: Indonesia withholds 10% on IDX dividends for individuals
+unless they are reinvested in Indonesia (DIVIDEND_TAX_IDX_PCT sets which), and the US withholds 15% on US ETF dividends for Indonesian residents with a W-8BEN form
 on file at the broker (30% without one).
 """
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from app.analytics import portfolio as pf
+from core import config
 
-TAX_PCT = {"IDR": 10.0, "USD": 15.0}
+TAX_PCT = {"IDR": config.DIVIDEND_TAX_IDX_PCT, "USD": 15.0}
 LOOKAHEAD_DAYS = 45
 RECORD_WINDOW_DAYS = 60       # how long a passed ex-date waits for its /div
 MATCH_DAYS = 25               # an announced date this close to last year's replaces the estimate

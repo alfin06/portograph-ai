@@ -185,3 +185,10 @@ def test_calendar_page_and_refresh(hdb):
     html = client.get("/calendar").text
     assert "BBCA" in html and "announced" in html and "FOMC" in html
     assert client.post("/calendar/refresh").status_code == 403         # cross-site guard still applies
+
+
+def test_idx_dividend_tax_can_be_zero(monkeypatch):
+    # dividends reinvested in Indonesia are tax-free: DIVIDEND_TAX_IDX_PCT=0
+    monkeypatch.setitem(dv.TAX_PCT, "IDR", 0.0)
+    e = dv.DividendEvent("BBCA", "IDX", "IDR", date(2026, 11, 30), 35.0, "to_record", 33900.0, "")
+    assert e.net == pytest.approx(35 * 33900)

@@ -1082,8 +1082,8 @@ def cmd_dividends(db, args: list[str] | None = None, provider=None, today=None) 
         lines.append(escape(" · ".join(f"{r['symbol']} {_idr_short(r['gross_idr'])}" for r in income[:6])))
     if failed:
         lines.append(f"<i>Couldn't refresh from Yahoo: {escape(', '.join(failed))}; showing stored data.</i>")
-    lines.append("<i>'~' dates are last year's, not announced. Tax: 10% IDX, 15% US with a W-8BEN. "
-                 "Research only, not investment advice.</i>")
+    lines.append(f"<i>'~' dates are last year's, not announced. Tax: {dv.TAX_PCT['IDR']:g}% IDX, "
+                 f"{dv.TAX_PCT['USD']:g}% US with a W-8BEN. Research only, not investment advice.</i>")
     return "\n".join(lines)
 
 

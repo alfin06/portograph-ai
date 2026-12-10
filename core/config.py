@@ -38,6 +38,10 @@ DIGEST_US_TIME = _env("DIGEST_US_TIME", "17:00")    # America/New_York; NYSE clo
 # Asia/Jakarta, every day; a coin's daily bar ends at midnight UTC (07:00 in Jakarta)
 DIGEST_CRYPTO_TIME = _env("DIGEST_CRYPTO_TIME", "07:45")
 
+# Tax taken off IDX dividends, in %. Indonesia withholds 10% from individuals, but
+# dividends reinvested in Indonesia are exempt (then set 0).
+DIVIDEND_TAX_IDX_PCT = float(_env("DIVIDEND_TAX_IDX_PCT", "10") or 10)
+
 # --- Crypto strategy parameters (used only by modules/crypto) ---
 STARTING_CAPITAL = 10_000_000.0  # IDR
 TARGET_MULTIPLIER = 1.015
