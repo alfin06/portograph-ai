@@ -99,14 +99,28 @@ def test_to_record_needs_shares_before_ex_date_and_clears(hdb):
     assert dv.calendar(hdb, today=TODAY)["to_record"] == []
 
 
-def test_year_to_date_income(hdb):
-    # last year's December payment and an announced future date are both left out
-    hdb.save_dividends("BBRI", [("2025-12-30", 137.0), ("2026-04-21", 209.0), ("2026-11-28", 50.0),
-                                ("2026-12-20", 77.0), ("2024-04-01", 999.0)], "yahoo", "2026-11-28")
-    r = next(x for x in dv.year_to_date_income(hdb, today=TODAY) if x["symbol"] == "BBRI")
-    assert r["per_share"] == pytest.approx(259.0)                       # 209 + 50 (ex today counts)
-    assert r["gross_idr"] == pytest.approx(259 * 2000)
-    assert r["yield_on_cost"] == pytest.approx(259 * 2000 / 8_000_000 * 100)
+def test_estimate_income(hdb):
+    # BBRI: two payments in the last 12 months; one older and one still to come are left out
+    hdb.save_dividends("BBRI", [("2025-11-20", 40.0), ("2025-12-30", 137.0), ("2026-04-21", 209.0),
+                                ("2026-12-20", 77.0)], "yahoo", "2026-11-28")
+    # BBCA: last December's dividend repeats a year on (25 Nov), so only the newer one counts
+    hdb.save_dividends("BBCA", [("2025-12-03", 55.0), ("2026-03-30", 281.0), ("2026-11-25", 35.0)],
+                       "yahoo", "2026-11-28")
+    rows = {r["symbol"]: r for r in dv.estimate_income(hdb, today=TODAY)}
+    assert rows["BBRI"]["per_share"] == pytest.approx(346.0) and not rows["BBRI"]["filled"]
+    assert rows["BBRI"]["gross_idr"] == pytest.approx(346 * 2000)
+    assert rows["BBRI"]["yield_on_cost"] == pytest.approx(346 * 2000 / 8_000_000 * 100)
+    assert rows["BBCA"]["per_share"] == pytest.approx(281 + 35)
+
+
+def test_estimate_fills_a_dividend_yahoo_lacks(hdb):
+    hdb.save_dividends("BBRI", [("2026-04-21", 209.0)], "yahoo", "2026-11-28")
+    c.cmd_div(hdb, ["BBRI", "300000", "2026-11-20"], today=TODAY)        # no Yahoo ex-date before it
+    c.cmd_div(hdb, ["BBRI", "376200", "2026-05-08"], today=TODAY)        # matches the 21 Apr ex-date
+    r = next(x for x in dv.estimate_income(hdb, today=TODAY) if x["symbol"] == "BBRI")
+    assert r["filled"]
+    # 300,000 after 10% tax on the 2,000 shares held then
+    assert r["per_share"] == pytest.approx(209 + 300000 / 0.9 / 2000)
 
 
 def test_dividends_command(hdb):
@@ -115,7 +129,7 @@ def test_dividends_command(hdb):
     out = c.cmd_dividends(hdb, [], provider=fake, today=TODAY)
     assert "BBCA" in out and "Mon 30 Nov" in out and "own it by the close of Fri 27 Nov" in out
     assert "~30 Dec?" in out and "estimate" in out
-    assert "gone ex in 2026 so far" in out
+    assert "Next 12 months if you keep what you hold" in out
 
 
 # --- macro calendar ------------------------------------------------------------------------
@@ -179,12 +193,24 @@ def test_digest_macro_lines(hdb):
 def test_calendar_page_and_refresh(hdb):
     fake = FakeDivs({"BBCA.JK": [("2026-11-30", 35.0)], "BBRI.JK": [], "VOO": []})
     client = TestClient(create_app(db=hdb, extra_hosts=["testserver"], div_provider=fake))
-    assert "Nothing announced" in client.get("/calendar").text
     r = client.post("/calendar/refresh", headers=SAME, follow_redirects=False)
     assert r.status_code == 303 and "refreshed" in r.headers["location"]
     html = client.get("/calendar").text
-    assert "BBCA" in html and "announced" in html and "FOMC" in html
+    assert "Market calendar" in html and "Estimated dividend income" in html and "Dividends received" in html
+    assert "next 90 days" not in html                                   # that table is gone
+    assert html.index("Market calendar") < html.index("Estimated dividend income") < html.index("Dividends received")
     assert client.post("/calendar/refresh").status_code == 403         # cross-site guard still applies
+
+
+def test_market_calendar_shows_this_month(hdb):
+    from app.web import views
+    hdb.save_dividends("BBCA", [("2026-11-05", 20.0), ("2026-11-30", 35.0), ("2026-12-02", 10.0)],
+                       "yahoo", "2026-11-28")
+    rows = views.calendar_page(hdb, today=date(2026, 11, 20))["month_rows"]
+    assert rows and all(r["day"].month == 11 for r in rows)            # this month only
+    divs = {r["day"]: r for r in rows if r["kind"] == "dividend"}
+    assert divs[date(2026, 11, 5)]["past"] and divs[date(2026, 11, 5)]["per_share"] == 20.0
+    assert not divs[date(2026, 11, 30)]["past"] and divs[date(2026, 11, 30)]["div"].per_share == 35.0
 
 
 def test_idx_dividend_tax_can_be_zero(monkeypatch):
@@ -215,3 +241,23 @@ def test_received_table_on_calendar_page(hdb):
     html = client.get("/calendar?year=2025").text
     assert "Dividends received 2025" in html and "1,000,000" in html and "3,973,000" not in html
     assert "Dividends received 2026" in client.get("/calendar?year=<b>").text   # junk falls back
+
+
+def test_recorded_dividend_gets_lots_and_per_share(hdb):
+    hdb.save_dividends("BBRI", [("2026-10-20", 150.0)], "yahoo", "2026-11-28")
+    # Yahoo's ex-date: the 20 lots held then match the cash (after 10% tax)
+    c.cmd_div(hdb, ["BBRI", "270000", "2026-11-05"], today=TODAY)
+    # no Yahoo ex-date: per share worked out from the 10 lots of BBCA held
+    c.cmd_div(hdb, ["BBCA", "45000", "2026-11-20"], today=TODAY)
+    rows = {r["symbol"]: r for r in dv.received_by_year(hdb)[2026]["rows"]}
+    assert rows["BBRI"]["shares"] == 2000 and rows["BBRI"]["per_share"] == pytest.approx(150.0)
+    assert rows["BBCA"]["shares"] == 1000 and rows["BBCA"]["per_share"] == pytest.approx(50.0)
+
+
+def test_received_grouped_by_month(hdb):
+    c.cmd_div(hdb, ["BBRI", "100000", "2026-05-08"], today=TODAY)
+    c.cmd_div(hdb, ["BBCA", "200000", "2026-05-20"], today=TODAY)
+    c.cmd_div(hdb, ["BBCA", "50000", "2026-09-16"], today=TODAY)
+    months = dv.received_by_year(hdb)[2026]["months"]
+    assert [(m["month"], len(m["rows"]), m["total_idr"]) for m in months] == [
+        (date(2026, 5, 1), 2, 300000), (date(2026, 9, 1), 1, 50000)]

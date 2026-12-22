@@ -4,7 +4,7 @@ bands, ETF profiles) are explicit buttons that go through the same analytics cod
 the Telegram bot, so the numbers match."""
 import ast
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -317,7 +317,7 @@ def portfolio(db, today: date | None = None) -> dict:
 
 
 # --- calendar ------------------------------------------------------------------------
-CAL_DAYS = 90
+
 
 
 def calendar_page(db, today: date | None = None, year: int | None = None) -> dict:
@@ -326,21 +326,29 @@ def calendar_page(db, today: date | None = None, year: int | None = None) -> dic
     today = today or date.today()
     received = dv.received_by_year(db)
     received_year = year if year in received else next(iter(received), today.year)
-    cal = dv.calendar(db, today=today, days=CAL_DAYS)
+    # The market calendar shows this month only: what already happened (muted) and what's coming
+    month_start = today.replace(day=1)
+    month_end = (month_start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    cal = dv.calendar(db, today=today, days=(month_end - today).days)
     events, meta = mc.load()
-    months: dict[str, list] = {}
-    rows = [{"day": e.day, "icon": e.icon, "text": e.title, "kind": e.kind, "div": None}
-            for e in mc.upcoming(events, today, CAL_DAYS)]
-    rows += [{"day": e.ex_date, "icon": "💰", "text": f"{e.symbol} ex-dividend", "kind": "dividend", "div": e}
-             for e in cal["upcoming"]]
-    for r in sorted(rows, key=lambda r: (r["day"], r["kind"] != "dividend")):
-        months.setdefault(f"{r['day']:%B %Y}", []).append(r)
-    income = [r for r in dv.year_to_date_income(db, today=today) if r["gross_idr"] > 0]
+    rows = [{"day": e.day, "icon": e.icon, "text": e.title, "kind": e.kind, "div": None, "past": e.day < today}
+            for e in events if month_start <= e.day <= month_end]
+    rows += [{"day": e.ex_date, "icon": "💰", "text": f"{e.symbol} ex-dividend", "kind": "dividend", "div": e,
+              "past": False} for e in cal["upcoming"] if e.ex_date <= month_end]
+    held = {i["symbol"]: i for i in db.get_instruments() if i["is_holding"]}
+    for sym, inst in held.items():                      # ex-dates earlier this month
+        for d in db.get_dividends(sym, since=month_start.isoformat()):
+            if d["ex_date"] < today.isoformat():
+                rows.append({"day": date.fromisoformat(d["ex_date"]), "icon": "💰", "kind": "dividend", "div": None,
+                             "past": True, "text": f"{sym} went ex-dividend", "symbol": sym,
+                             "per_share": d["amount"], "currency": inst["currency"]})
+    month_rows = sorted(rows, key=lambda r: (r["day"], r["kind"] != "dividend"))
+    income = [r for r in dv.estimate_income(db, today=today) if r["gross_idr"] > 0]
     fetched = [db.get_setting(f"dividends_fetched:{i['symbol']}") for i in db.get_instruments() if i["is_holding"]]
-    return {"months": months, "upcoming": cal["upcoming"], "to_record": cal["to_record"], "income": income, "income_year": today.year,
+    return {"month_rows": month_rows, "month_start": month_start, "upcoming": cal["upcoming"], "to_record": cal["to_record"], "income": income, "income_filled": any(r["filled"] for r in income),
             "received_years": list(received), "received_year": received_year,
             "received": received.get(received_year),
             "income_total": sum(r["gross_idr"] for r in income), "income_net": sum(r["net_idr"] for r in income),
-            "today": today, "days": CAL_DAYS, "notes": meta.get("notes", []), "sources": meta.get("sources", {}),
+            "today": today, "notes": meta.get("notes", []), "sources": meta.get("sources", {}),
             "covered_until": mc.covered_until(events), "stale": mc.needs_update(events, today),
             "divs_fetched": min((f for f in fetched if f), default=None), "tax": dv.TAX_PCT}

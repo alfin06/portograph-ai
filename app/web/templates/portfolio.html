@@ -5,6 +5,36 @@
 {% macro qty(p) -%}
 {{ p.shares|qty(p.market, p.symbol) }}
 {%- endmacro %}
+{% macro positions_table(title, g) -%}
+<section class="positions">
+  <h4>{{ title }}</h4>
+  <div class="table-wrap">
+  <table class="data stacked">
+    <thead><tr><th>Symbol</th><th class="r">Avg cost</th><th class="r">Last<div class="small">today</div></th>
+      <th class="r">Value (IDR)<div class="small">weight</div></th><th class="r">Profit (IDR)<div class="small">%</div></th></tr></thead>
+    <tbody>
+    {% for p in g.positions %}
+    <tr>
+      <td><a href="/stock/{{ p.symbol }}">{{ p.symbol }}</a><div class="small muted">{{ qty(p) }}</div></td>
+      <td class="r">{{ p.avg_cost|price(p.currency) }}</td>
+      <td class="r">{{ p.close|price(p.currency) }}<div class="small {{ p.day_change_pct|tone }}">{{ p.day_change_pct|pct }}</div></td>
+      <td class="r">{{ p.value_idr|idr }}<div class="small muted">{{ p.weight|num(1, '%') }}</div></td>
+      <td class="r {{ p.unrealised_idr|tone }}">{{ p.unrealised_idr|idrs }}
+        <div class="small {{ p.unrealised|tone }}">{{ p.unrealised_pct|pct }}{% if p.currency != 'IDR' %} in {{ p.currency }}{% endif %}</div>
+        {% if p.fx_effect_idr is not none and (p.fx_effect_idr|abs) >= 1 %}<div class="small muted">rupiah {{ p.fx_effect_idr|idrs }}</div>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr>
+      <th colspan="2">Total</th>
+      <th class="r {{ g.day_change_idr|tone }}">{{ g.day_change_idr|idrs }}<div class="small">{{ g.day_change_pct|pct }}</div></th>
+      <th class="r">{{ g.value_idr|idr }}<div class="small">{{ g.weight|num(1, '%') }}</div></th>
+      <th class="r {{ g.unrealised_idr|tone }}">{{ g.unrealised_idr|idrs }}<div class="small">{{ g.unrealised_pct|pct }}</div></th>
+    </tr></tfoot>
+  </table>
+  </div>
+</section>
+{%- endmacro %}
 {% block content %}
 <div class="page-head">
   <h1>Portfolio</h1>
@@ -94,31 +124,19 @@
   <div class="card wide">
     <h3>Positions</h3>
     {% if port.positions %}
-    <div class="table-wrap">
-    <table class="data">
-      <thead><tr><th>Symbol</th><th class="r">Quantity</th><th class="r">Avg cost</th><th class="r">Last</th>
-        <th class="r">Today</th><th class="r">Value (IDR)</th><th class="r">Weight</th>
-        <th class="r">Profit, own currency</th><th class="r">Profit in IDR</th></tr></thead>
-      <tbody>
-      {% for p in port.positions %}
-      <tr>
-        <td><a href="/stock/{{ p.symbol }}">{{ p.symbol }}</a> <span class="muted small">{{ p.currency }}</span></td>
-        <td class="r">{{ qty(p) }}</td>
-        <td class="r">{{ p.avg_cost|price(p.currency) }}</td>
-        <td class="r">{{ p.close|price(p.currency) }}</td>
-        <td class="r {{ p.day_change_pct|tone }}">{{ p.day_change_pct|pct }}</td>
-        <td class="r">{{ p.value_idr|idr }}</td>
-        <td class="r">{{ p.weight|num(1, '%') }}</td>
-        <td class="r {{ p.unrealised|tone }}">{{ p.unrealised_pct|pct }}</td>
-        <td class="r {{ p.unrealised_idr|tone }}">{{ p.unrealised_idr|idrs }}
-          {% if p.fx_effect_idr is not none and (p.fx_effect_idr|abs) >= 1 %}<div class="small muted">rupiah {{ p.fx_effect_idr|idrs }}</div>{% endif %}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+    {% set groups = port.by_market_group %}
+    <div class="positions-split">
+      {% if groups.IDX %}<div>{{ positions_table('Indonesia (IDX)', groups.IDX) }}</div>{% endif %}
+      {% if groups.CRYPTO or groups.US %}
+      <div>
+        {% if groups.CRYPTO %}{{ positions_table('Crypto', groups.CRYPTO) }}{% endif %}
+        {% if groups.US %}{{ positions_table('US stocks and ETFs', groups.US) }}{% endif %}
+      </div>
+      {% endif %}
     </div>
     <p class="small muted">Average-cost method with fees included. Profit in IDR compares today's value at today's
-      USD/IDR with what you paid in rupiah on each buy day; "rupiah" is the part of it that came from the exchange rate.</p>
+      USD/IDR with what you paid in rupiah on each buy day; "rupiah" is the part of it that came from the exchange rate.
+      Weight is the share of the whole portfolio. Each total is in rupiah.</p>
     {% else %}
     <p class="muted">No positions recorded yet. Add your first buy below, or in Telegram: <code>/buy BBCA 10 8950 20/11</code>.</p>
     {% endif %}
@@ -128,7 +146,10 @@
       Add their buys to include them.</p>
     {% endif %}
   </div>
+</div>
 
+<div class="grid pair">
+  <div class="column">
   {% if port.by_sector %}
   <div class="card">
     <h3>Allocation</h3>
@@ -179,11 +200,25 @@
     <datalist id="watched">{% for w in watched %}<option value="{{ w }}">{% endfor %}</datalist>
   </div>
 
-  <div class="card wide">
+  {% if port.closed %}
+  <div class="card">
+    <h3>Closed positions</h3>
+    <ul class="plain">
+      {% for p in port.closed %}
+      <li><a href="/stock/{{ p.symbol }}">{{ p.symbol }}</a>
+        <span class="{{ p.realised_idr|tone }}">{{ p.realised_idr|idrs }}</span>
+        {% if p.income_idr %}<span class="muted small">+ dividends {{ p.income_idr|idr }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  </div>
+
+  <div class="card">
     <h3>Transactions</h3>
     {% if txns %}
     <div class="table-wrap">
-    <table class="data">
+    <table class="data tight">
       <thead><tr><th>#</th><th>Date</th><th>Symbol</th><th>Type</th><th class="r">Quantity</th>
         <th class="r">Price</th><th class="r">Fee</th><th class="r">Cash</th><th></th></tr></thead>
       <tbody>
@@ -212,19 +247,6 @@
     {% if more_txns %}<p class="small muted">{{ more_txns }} older transactions not shown.</p>{% endif %}
     {% else %}<p class="muted">None yet.</p>{% endif %}
   </div>
-
-  {% if port.closed %}
-  <div class="card">
-    <h3>Closed positions</h3>
-    <ul class="plain">
-      {% for p in port.closed %}
-      <li><a href="/stock/{{ p.symbol }}">{{ p.symbol }}</a>
-        <span class="{{ p.realised_idr|tone }}">{{ p.realised_idr|idrs }}</span>
-        {% if p.income_idr %}<span class="muted small">+ dividends {{ p.income_idr|idr }}</span>{% endif %}</li>
-      {% endfor %}
-    </ul>
-  </div>
-  {% endif %}
 </div>
 <p class="small muted">Research only, not investment advice. The numbers are only as complete as the transactions entered.</p>
 {% endblock %}

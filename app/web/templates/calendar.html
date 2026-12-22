@@ -14,6 +14,28 @@
 {% if stale %}<p class="warnbox">The macro calendar file runs out {% if covered_until %}on {{ covered_until|date('%d %b %Y') }}{% endif %}.
   Add next year's dates to <code>app/reference/calendar.json</code>.</p>{% endif %}
 
+<div class="card">
+  <h3>Market calendar · {{ month_start|date('%B %Y') }}</h3>
+  {% if month_rows %}
+  <ul class="plain cal-list">
+    {% for r in month_rows %}
+    <li{% if r.past %} class="muted"{% endif %}><span class="cal-day">{{ r.day|date('%a %d') }}</span>
+      <span>{{ r.icon }}
+      {% if r.div %}{% set e = r.div %}<a href="/stock/{{ e.symbol }}">{{ e.symbol }}</a> ex-dividend
+        {% if e.status == 'expected' %}<span class="pill" title="{{ e.basis }}">estimate</span>{% else %}<span class="pill good">announced</span>{% endif %}
+        <span class="small muted">{% if e.per_share %}· {{ e.per_share|price(e.currency) }}/share × {{ qty(e) }}{% if e.net is not none %} ≈ {{ e.net|price(e.currency) }} {{ e.currency }}{% endif %}{% else %}· amount not yet announced{% endif %}
+          {% if e.status == 'announced' %}· own it by the close of {{ e.cum_date|date('%a %d %b') }}{% endif %}</span>
+      {% elif r.symbol %}<a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a> went ex-dividend
+        <span class="small">· {{ r.per_share|price(r.currency) }}/share</span>
+      {% else %}{{ r.text }}{% endif %}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted">Nothing on the calendar this month.</p>{% endif %}
+  <p class="small muted">Rate decisions, US data, market holidays and your holdings' ex-dividend dates; earlier days
+    this month are greyed. "Estimate" repeats last year's ex-date and amount until the company announces. To receive a
+    dividend you must own the shares at the close of the trading day before the ex-date.</p>
+</div>
+
 {% if to_record %}
 <div class="card">
   <h3>Dividends to record</h3>
@@ -37,70 +59,28 @@
 </div>
 {% endif %}
 
-<div class="grid">
-  <div class="card wide">
-    <h3>Your dividends, next {{ days }} days</h3>
-    {% if upcoming %}
-    <div class="table-wrap">
-    <table class="data">
-      <thead><tr><th>Ex-date</th><th>Symbol</th><th></th><th class="r">Per share</th><th class="r">You hold</th>
-        <th class="r">Before tax</th><th class="r">After tax</th><th>Own it by</th></tr></thead>
-      <tbody>
-      {% for e in upcoming %}
-      <tr>
-        <td>{% if e.status == 'expected' %}~{% endif %}{{ e.ex_date|date('%a %d %b') }}</td>
-        <td><a href="/stock/{{ e.symbol }}">{{ e.symbol }}</a></td>
-        <td>{% if e.status == 'expected' %}<span class="pill" title="{{ e.basis }}">estimate</span>{% else %}<span class="pill good">announced</span>{% endif %}</td>
-        <td class="r">{{ e.per_share|price(e.currency) if e.per_share else 'not yet' }}</td>
-        <td class="r">{{ qty(e) }}</td>
-        <td class="r">{% if e.gross is not none %}{{ e.gross|price(e.currency) }} {{ e.currency }}{% else %}–{% endif %}</td>
-        <td class="r">{% if e.net is not none %}{{ e.net|price(e.currency) }} {{ e.currency }}{% else %}–{% endif %}</td>
-        <td class="small">{% if e.status == 'announced' %}close of {{ e.cum_date|date('%a %d %b') }}{% else %}<span class="muted">{{ e.basis }}</span>{% endif %}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    </div>
-    {% else %}<p class="muted">Nothing announced or expected for your holdings. Press refresh if dates haven't been fetched yet.</p>{% endif %}
-    <p class="small muted">"Estimate" rows repeat last year's ex-date and amount until the company announces. To receive a dividend
-      you must own the shares at the close of the trading day before the ex-date. Tax: {{ tax['IDR']|num(0) }}% on IDX dividends,
-      {{ tax['USD']|num(0) }}% on US ETF dividends with a W-8BEN form at your broker (30% without).</p>
-  </div>
-
+<div class="grid pair">
   <div class="card">
-    <h3>Market calendar</h3>
-    {% if months %}
-    {% for month, rows in months.items() %}
-    <h4>{{ month }}</h4>
-    <ul class="plain cal-list">
-      {% for r in rows %}
-      <li><span class="cal-day">{{ r.day|date('%a %d') }}</span>
-        <span>{{ r.icon }} {% if r.div %}<a href="/stock/{{ r.div.symbol }}">{{ r.div.symbol }}</a> ex-dividend{% if r.div.status == 'expected' %} <span class="muted small">(estimate)</span>{% endif %}{% else %}{{ r.text }}{% endif %}</span></li>
-      {% endfor %}
-    </ul>
-    {% endfor %}
-    {% else %}<p class="muted">Nothing in the next {{ days }} days.</p>{% endif %}
-  </div>
-
-  <div class="card">
-    <h3>Dividend income {{ income_year }}</h3>
+    <h3>Estimated dividend income, next 12 months</h3>
     {% if income %}
-    <p><b>{{ income_total|idr }}</b> before tax (≈ {{ income_net|idr }} after): dividends that went ex
-      from 1 Jan {{ income_year }} to today, on what you hold now.</p>
+    <p>About <b>{{ income_total|idr }}</b> a year before tax (≈ {{ income_net|idr }} after) if you keep what you
+      hold now and each company pays what it paid over the last 12 months.</p>
     <table class="data">
-      <thead><tr><th>Symbol</th><th class="r">{{ income_year }} so far</th><th class="r">Yield on cost</th></tr></thead>
+      <thead><tr><th>Symbol</th><th class="r">Per share</th><th class="r">Per year</th><th class="r">Yield on cost</th></tr></thead>
       <tbody>
       {% for r in income %}
-      <tr><td><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a></td><td class="r">{{ r.gross_idr|idr }}</td>
+      <tr><td><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a>{% if r.filled %} <span class="small muted">*</span>{% endif %}</td>
+        <td class="r">{% if r.currency == 'IDR' %}{{ r.per_share|price }}{% else %}{{ r.per_share|num(2) }} {{ r.currency }}{% endif %}</td><td class="r">{{ r.gross_idr|idr }}</td>
         <td class="r">{{ r.yield_on_cost|num(1, '%') }}</td></tr>
       {% endfor %}
       </tbody>
     </table>
     <p class="small muted">Past dividends, not a forecast: companies change their payouts, and commodity
-      stocks (coal) swing with prices.</p>
-    {% else %}<p class="muted">No dividends from your holdings have gone ex in {{ income_year }} yet.</p>{% endif %}
+      stocks (coal) swing with prices. Tax: {{ tax['IDR']|num(0) }}% on IDX dividends, {{ tax['USD']|num(0) }}% on US ETF
+      dividends with a W-8BEN form at your broker (30% without).{% if income_filled %} * includes a dividend Yahoo doesn't list, worked
+      out from the cash you recorded.{% endif %}</p>
+    {% else %}<p class="muted">No dividends from your holdings in the last 12 months.</p>{% endif %}
   </div>
-</div>
 
 <div class="card" id="received">
   <div class="page-head">
@@ -115,19 +95,30 @@
   <p><b>{{ received.total_idr|idr }}</b> received in {{ received.rows|length }} payment{{ '' if received.rows|length == 1 else 's' }}:
     {% for sym, amt in received.by_symbol %}<a href="/stock/{{ sym }}">{{ sym }}</a> {{ amt|idr }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
   <div class="table-wrap">
-  <table class="data">
-    <thead><tr><th>Received</th><th>Symbol</th><th class="r">Amount (IDR)</th></tr></thead>
+  <table class="data by-month">
+    <thead><tr><th>Month</th><th>Received</th><th>Stock</th><th class="r">Held</th><th class="r">Per share</th>
+      <th class="r">Amount received</th></tr></thead>
     <tbody>
-    {% for r in received.rows %}
-    <tr><td>{{ r.date|date('%d %b %Y') }}</td><td><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a></td>
-      <td class="r">{{ r.amount_idr|num(0) }}{% if r.currency != 'IDR' %} <span class="small muted">({{ r.amount|num(2) }} {{ r.currency }})</span>{% endif %}</td></tr>
+    {% for m in received.months %}
+    {% for r in m.rows %}
+    <tr{% if loop.first %} class="month-start"{% endif %}>
+      {% if loop.first %}<td rowspan="{{ m.rows|length }}" class="month"><b>{{ m.month|date('%B') }}</b>
+        <div class="small muted">{{ m.total_idr|idr }}</div></td>{% endif %}
+      <td>{{ r.date|date('%a %d %b') }}</td>
+      <td><a href="/stock/{{ r.symbol }}">{{ r.symbol }}</a></td>
+      <td class="r">{% if r.shares %}{{ r.shares|qty(r.market, r.symbol) }}{% else %}<span class="muted">–</span>{% endif %}</td>
+      <td class="r">{% if r.per_share %}{{ r.per_share|num(0 if r.currency == 'IDR' and (r.per_share * 100)|round|int % 100 == 0 else 2) }}{% if r.currency != 'IDR' %} {{ r.currency }}{% endif %}{% else %}<span class="muted">–</span>{% endif %}</td>
+      <td class="r">Rp {{ r.amount_idr|num(0) }}{% if r.currency != 'IDR' %} <span class="small muted">({{ r.amount|num(2) }} {{ r.currency }})</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
     {% endfor %}
     </tbody>
-    <tfoot><tr><th colspan="2">Total {{ received_year }}</th><th class="r">{{ received.total_idr|num(0) }}</th></tr></tfoot>
+    <tfoot><tr><th colspan="5">Total {{ received_year }}</th><th class="r">Rp {{ received.total_idr|num(0) }}</th></tr></tfoot>
   </table>
   </div>
   <p class="small muted">The cash you recorded with /div or the forms on this page and the Portfolio page, by the date it arrived.</p>
   {% else %}<p class="muted">No dividends recorded yet. Record each payment when it arrives, with /div or the form above.</p>{% endif %}
+</div>
 </div>
 
 <details class="small muted">

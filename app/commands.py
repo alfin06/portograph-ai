@@ -754,7 +754,12 @@ def record_transaction(db, kind: str, symbol: str, qty: str = "", price: str = "
         if a is None or a <= 0:
             raise pf.PortfolioError(f"dividend amount must be the cash you received in {ccy}, e.g. 1.2jt")
         row["amount"] = a
-        summary = f"dividend {sym} {_price(a, ccy)} {ccy} on {date_s}"
+        from datetime import date as _date
+        from app.analytics import dividends as dv
+        shares, per_share = dv.dividend_basis(db, sym, _date.fromisoformat(date_s), a, ccy)
+        row.update(shares=shares, price=per_share)           # what the cash was for, for the dividend table
+        basis = f" ({pf._qty(shares, market)} × {_price(per_share, ccy)})" if shares else ""
+        summary = f"dividend {sym} {_price(a, ccy)} {ccy} on {date_s}{basis}"
     else:
         q = parse_number(qty[:30], thousands=market != "CRYPTO") if qty else None
         p = parse_number(price[:30]) if price else None
@@ -1071,14 +1076,12 @@ def cmd_dividends(db, args: list[str] | None = None, provider=None, today=None) 
         lines.append("\n<b>Went ex while you held it; record the cash when it arrives</b>")
         for e in cal["to_record"]:
             lines.append(f"{div_line(e, with_cum=False)}\n  <code>{escape(record_hint(e))}</code>")
-    income = [r for r in dv.year_to_date_income(db, today=today) if r["gross_idr"] > 0]
+    income = [r for r in dv.estimate_income(db, today=today) if r["gross_idr"] > 0]
     if income:
         total = sum(r["gross_idr"] for r in income)
         net = sum(r["net_idr"] for r in income)
-        from datetime import date
-        year = (today or date.today()).year
-        lines.append(f"\nDividends gone ex in {year} so far, on what you hold now: {_idr_short(total)} "
-                     f"(≈ {_idr_short(net)} after tax)")
+        lines.append(f"\nNext 12 months if you keep what you hold, at the last 12 months' dividends: "
+                     f"{_idr_short(total)} (≈ {_idr_short(net)} after tax)")
         lines.append(escape(" · ".join(f"{r['symbol']} {_idr_short(r['gross_idr'])}" for r in income[:6])))
     if failed:
         lines.append(f"<i>Couldn't refresh from Yahoo: {escape(', '.join(failed))}; showing stored data.</i>")

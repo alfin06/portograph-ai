@@ -196,6 +196,28 @@ def test_portfolio_page_and_forms(client, pdb):
     assert len(pdb.get_transactions()) == 1                           # the dividend is left
 
 
+def test_positions_split_by_market_with_totals(client, pdb):
+    pdb.upsert_price_bars("BTC", bars([1.0e9, 1.1e9, 1.2e9]))
+    for args in (["BBCA", "10", "9000"], ["VOO", "2", "500"], ["BTC", "0.01", "1000000000"], ["BMRI", "1", "5000"]):
+        c.cmd_buy(pdb, [*args, "2026-11-20", "fee=0"], today=TODAY)     # BMRI has no stored price
+    port = pf.build(pdb)
+    g = port.by_market_group
+    assert set(g) == {"IDX", "US", "CRYPTO"}
+    assert {p.symbol for p in g["IDX"].positions} == {"BBCA", "BMRI"}
+    assert g["IDX"].value_idr == pytest.approx(1000 * 9200)
+    assert g["IDX"].unrealised_idr == pytest.approx(1000 * 200)         # BMRI's cost isn't a loss
+    assert g["IDX"].unrealised_pct == pytest.approx(200 / 9000 * 100)
+    assert g["IDX"].day_change_idr == pytest.approx(1000 * 100)
+    assert g["US"].value_idr == pytest.approx(2 * 540 * 16600)
+    assert g["CRYPTO"].unrealised_idr == pytest.approx(0.01 * 0.2e9)
+    assert sum(x.value_idr for x in g.values()) == pytest.approx(port.value_idr)
+    assert sum(x.weight for x in g.values()) == pytest.approx(100)
+
+    html = client.get("/portfolio").text
+    assert html.index("Indonesia (IDX)</h4>") < html.index("Crypto</h4>") < html.index("US stocks and ETFs</h4>")
+    assert html.count('<th colspan="2">Total</th>') == 3
+
+
 def test_portfolio_forms_need_same_origin(client, pdb):
     r = client.post("/portfolio/txn", data={"kind": "BUY", "symbol": "BBCA", "qty": "1", "price": "1"})
     assert r.status_code == 403 and pdb.get_transactions() == []

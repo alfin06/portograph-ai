@@ -58,7 +58,7 @@ Web dashboard
 - Open **http://127.0.0.1:8000** while PortoGraph is running. Pages:
   - Overview: IDX, US and crypto watchlists, mood, buy zones hit, screen matches, a portfolio summary.
   - Portfolio: holdings, profit in rupiah, allocation, value history, against the market, forms to record trades and dividends.
-  - Calendar: your dividends for the next 90 days, rate decisions, data releases, holidays.
+  - Calendar: this month's rate decisions, data releases, holidays and your ex-dividend dates; the 12-month dividend estimate next to the dividends you received, by month.
   - Stock (click a symbol): candle chart with 50/200-day averages, the valuation band prices (P/B, P/E or yield) and your buy zones drawn on, valuation table, fundamentals (for a coin: its high and volatility), add/delete zones, position-size calculator.
   - Screens (try, save, delete rules), Compare (returns in IDR/USD/own currency with a growth chart), ETFs (profile and overlap), Status.
 - Pages read the database only, so they load fast and work while Yahoo is unreachable. "Build/Rebuild from Yahoo" on a stock page and the ETF page are the only parts that call Yahoo.
@@ -124,18 +124,18 @@ Portfolio tracking
 - Average-cost method, as IDX brokers report it. Cost in IDR uses the USD/IDR rate on each buy day and value uses today's, so for US holdings you also see how much of the IDR profit came from the rupiah.
 - `/txns [SYM]` lists transactions with their IDs, `/deltxn ID` deletes one. A sale larger than what you held on that day is refused, and so is deleting a buy that a later sale depends on.
 - `/price BBCA`: latest close and daily change, 52-week range, the nearest buy zone and your position.
-- The dashboard's Portfolio page shows the same, with forms to record trades and dividends; the Overview page shows a one-line summary.
+- The dashboard's Portfolio page shows the same, with positions split into IDX, crypto and US tables that each end in a total, and forms to record trades and dividends; the Overview page shows a one-line summary.
 - Stocks already marked as holdings (`hold`) but with no transactions are listed so you can add their buys. Recording trades keeps the holding flag in step.
 - Each market digest has a 💼 Portfolio section: total value, how that market's holdings did in the session, the change over the past week (new buys and sales are taken out, so only gains count), unrealised profit, a 📈/📉 line for any holding that moved 5% or more, and concentration warnings, shown once when they appear and again when they clear.
 - Each digest also saves the day's portfolio value (one row per date; the US digest updates the same date later). The dashboard's Portfolio page charts value against cost once there are two days of history.
 
 Dividend and market calendar
-- `/dividends`: ex-dividend dates for your holdings in the next 45 days, with the cash you'd get for the shares you hold (before and after tax), the last day to own the shares, and ex-dates that passed while you held them with a ready `/div` command to record the cash when it arrives. Also this year's dividend income so far: dividends that went ex from 1 January to today, on the shares you hold now.
+- `/dividends`: ex-dividend dates for your holdings in the next 45 days, with the cash you'd get for the shares you hold (before and after tax), the last day to own the shares, and ex-dates that passed while you held them with a ready `/div` command to record the cash when it arrives. Also an estimate of the next 12 months' dividends if you keep what you hold: the shares you hold now times each stock's dividends per share over the last 12 months. A dividend Yahoo doesn't list is worked out from the cash you recorded with `/div`, and a dividend that repeats a year on is counted once.
 - Dates come from Yahoo: announced IDX ex-dates (with the amount once published) and past payments. With no announcement yet, last year's date and amount are shown as an estimate (`~`). Yahoo has no IDX payment dates; the cash usually arrives 2-4 weeks after the ex-date.
 - Tax shown: 10% on IDX dividends, 15% on US ETF dividends with a W-8BEN form at your broker (30% without). IDX dividends you reinvest in Indonesia are tax-free; set `DIVIDEND_TAX_IDX_PCT=0` in `.env` if that's you.
 - `/calendar [days]`: rate decisions (Fed, Bank Indonesia), US CPI and jobs reports, IDX and NYSE holidays, and your ex-dividend dates. The macro dates are in `app/reference/calendar.json`, copied from the official schedules (sources are in the file); update it once a year. Bank Indonesia's 2027 dates weren't published yet when it was written. `/calendar` and the digests warn a month before it runs out.
 - Each digest lists that market's holdings going ex in the next 7 days, a "went ex today" line with the `/div` command, and macro events in the next 3 days. Dividends are refreshed from Yahoo once a day, for holdings only.
-- The dashboard's Calendar page shows the same for the next 90 days, with a form to record each dividend.
+- The dashboard's Calendar page shows the current month's calendar (ex-dividend dates with the cash you'd get and the last day to own the shares), dividends waiting to be recorded with a form for each, and side by side the 12-month estimate and the dividends you received, grouped by month with lots and per-share amounts.
 
 Portfolio vs the market
 - `/benchmark`: your returns in rupiah over 1m, 3m, 6m, YTD and 1y next to the IHSG, the S&P 500 (SPY, converted at USD/IDR) and a blend of the two in your current IDX/US split.

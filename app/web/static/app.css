@@ -87,7 +87,24 @@ footer { text-align: center; color: var(--text-muted); font-size: 12px; padding:
   padding: 1rem; min-width: 0; margin-bottom: 1rem;
 }
 .grid .card { margin-bottom: 0; }
+.grid.pair { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; margin-top: 1rem; }
+@media (max-width: 900px) { .grid.pair { grid-template-columns: 1fr; } }
+.column { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-content: start; min-width: 0; }
 .card.wide { grid-column: 1 / -1; }
+
+/* Positions: IDX on the left, crypto above US on the right; one column when narrow */
+.positions-split { display: grid; gap: 1rem 2rem; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); align-items: start; }
+.positions-split > div { min-width: 0; }
+.positions + .positions { margin-top: 1.25rem; }
+table.data.tight { font-size: .85rem; }
+table.data.tight th, table.data.tight td { padding-left: .3rem; padding-right: .3rem; }
+table.data.stacked td { vertical-align: top; }
+table.data.stacked thead th { vertical-align: bottom; }
+table.data.stacked th .small { font-weight: 400; }
+table.data.stacked tfoot th { border-top: 2px solid var(--border); border-bottom: 0; vertical-align: top; }
+table.data.stacked tfoot th { color: var(--text-primary); }
+table.data.stacked tfoot th.up { color: var(--up); }
+table.data.stacked tfoot th.down { color: var(--down); }
 
 .table-wrap { overflow-x: auto; }
 table.data { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -97,6 +114,8 @@ table.data th.r { text-align: right; }
 table.data td { padding: .35rem .5rem; border-bottom: 1px solid var(--grid); white-space: nowrap; }
 table.data td.small { white-space: normal; min-width: 160px; }
 table.data tbody tr:hover { background: var(--surface-0); }
+table.data.by-month tr.month-start td { border-top: 2px solid var(--border); }
+table.data.by-month td.month { vertical-align: top; background: var(--surface-1); }
 
 .pill { display: inline-block; font-size: 12px; padding: 0 .45rem; border-radius: 999px; background: var(--surface-0); border: 1px solid var(--border); color: var(--text-secondary); }
 .pill.good { background: var(--good-bg); color: var(--good-fg); border-color: transparent; }

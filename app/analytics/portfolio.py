@@ -114,6 +114,43 @@ class Position:
 
 
 @dataclass
+class MarketGroup:
+    """One market's open positions with their totals in IDR. Positions without a stored
+    price are listed but left out of the totals, so profit never counts a cost alone."""
+    market: str
+    positions: list[Position]
+
+    def _sum(self, attr: str) -> float:
+        return sum(getattr(p, attr) or 0.0 for p in self.positions if p.value_idr is not None)
+
+    @property
+    def value_idr(self) -> float:
+        return self._sum("value_idr")
+
+    @property
+    def weight(self) -> float:
+        return self._sum("weight")
+
+    @property
+    def unrealised_idr(self) -> float:
+        return self._sum("unrealised_idr")
+
+    @property
+    def unrealised_pct(self) -> float | None:
+        cost = self._sum("cost_idr")
+        return self.unrealised_idr / cost * 100 if cost > 0 else None
+
+    @property
+    def day_change_idr(self) -> float:
+        return self._sum("day_change_idr")
+
+    @property
+    def day_change_pct(self) -> float | None:
+        before = self.value_idr - self.day_change_idr
+        return self.day_change_idr / before * 100 if before > 0 else None
+
+
+@dataclass
 class Portfolio:
     positions: list[Position]                # open positions, largest first
     closed: list[Position]                   # fully sold, with realised profit
@@ -144,6 +181,14 @@ class Portfolio:
             return None
         before = self.value_idr - self.day_change_idr
         return self.day_change_idr / before * 100 if before > 0 else None
+
+    @property
+    def by_market_group(self) -> dict[str, MarketGroup]:
+        """Open positions split by market; markets with nothing held are left out."""
+        out: dict[str, MarketGroup] = {}
+        for p in self.positions:
+            out.setdefault(p.market, MarketGroup(p.market, [])).positions.append(p)
+        return out
 
     @property
     def invested_pct(self) -> float | None:

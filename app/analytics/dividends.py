@@ -156,9 +156,39 @@ def calendar(db, today: date | None = None, days: int = LOOKAHEAD_DAYS,
     return {"upcoming": upcoming, "to_record": to_record}
 
 
+def dividend_basis(db, symbol: str, paid: date, amount: float, currency: str = "IDR") -> tuple[float, float]:
+    """(shares, dividend per share before tax) behind a dividend payment of `amount`
+    (cash after tax) received on `paid`. Uses Yahoo's ex-date just before the payment when
+    there is one: the shares held then or now, whichever matches the cash, else the
+    shares the cash works out to. Without a Yahoo ex-date: the shares held, and the per
+    share amount the cash works out to. (0, 0) when nothing fits."""
+    keep = 1 - TAX_PCT.get(currency, 0) / 100
+    if amount <= 0 or keep <= 0:
+        return 0.0, 0.0
+    gross = amount / keep
+    usdidr = db.get_latest_fx("USDIDR")
+    txns = db.get_transactions(symbol)
+    now = pf.replay(txns, usdidr).get(symbol.upper()) if txns else None
+    held_now = now.shares if now else 0.0
+    exs = [(date.fromisoformat(r["ex_date"]), r["amount"] or 0.0) for r in db.get_dividends(symbol)]
+    exs = [(d, a) for d, a in exs if paid - timedelta(days=MATCH_PAY_DAYS) <= d <= paid and a > 0]
+    if exs:
+        ex, per_share = exs[-1]
+        for shares in (_held_on(txns, ex, usdidr) if txns else 0.0, held_now):
+            if shares > 0 and abs(gross / shares - per_share) <= per_share * 0.03:
+                return shares, gross / shares
+        lot = pf.LOT.get((db.get_instrument(symbol) or {}).get("market"), 1)
+        shares = max(1, round(gross / per_share / lot)) * lot
+        return float(shares), per_share
+    shares = (_held_on(txns, paid, usdidr) if txns else 0.0) or held_now
+    return (shares, gross / shares) if shares > 0 else (0.0, 0.0)
+
+
 def received_by_year(db) -> dict[int, dict]:
     """Dividends recorded with /div, grouped by the year the cash arrived, newest year
-    first: {year: {"rows": [...oldest first], "total_idr", "by_symbol": [(sym, idr)]}}.
+    first: {year: {"rows": [...oldest first], "months": [{"month", "rows", "total_idr"}],
+    "total_idr", "by_symbol": [(sym, idr)]}}. Each row has the shares and per-share
+    dividend stored with the payment (0 when unknown).
     US amounts are converted at the USD/IDR rate stored with each payment."""
     out: dict[int, dict] = {}
     for t in db.get_transactions():
@@ -169,29 +199,77 @@ def received_by_year(db) -> dict[int, dict]:
         idr = amount * (1.0 if (t.get("currency") or "IDR") == "IDR" else (t.get("fx_idr") or 0.0))
         y = out.setdefault(day.year, {"rows": [], "total_idr": 0.0, "by_symbol": {}})
         y["rows"].append({"id": t["id"], "date": day, "symbol": t["symbol"], "currency": t.get("currency") or "IDR",
-                          "amount": amount, "amount_idr": idr})
+                          "market": t.get("market") or "IDX", "shares": t["shares"] or 0.0,
+                          "per_share": t["price"] or 0.0, "amount": amount, "amount_idr": idr})
         y["total_idr"] += idr
         y["by_symbol"][t["symbol"]] = y["by_symbol"].get(t["symbol"], 0.0) + idr
     for y in out.values():
         y["by_symbol"] = sorted(y["by_symbol"].items(), key=lambda kv: -kv[1])
+        months: dict[date, dict] = {}
+        for r in y["rows"]:
+            m = months.setdefault(r["date"].replace(day=1), {"month": r["date"].replace(day=1), "rows": [], "total_idr": 0.0})
+            m["rows"].append(r)
+            m["total_idr"] += r["amount_idr"]
+        y["months"] = list(months.values())
     return dict(sorted(out.items(), reverse=True))
 
 
-def year_to_date_income(db, today: date | None = None) -> list[dict]:
-    """Per holding: dividends per share with an ex-date from 1 January of this year up to
-    today, x shares held now, in IDR, and as a % of what you paid (yield on cost)."""
+ESTIMATE_DAYS = 365
+PAY_LAG_DAYS = 14             # a recorded payment Yahoo lacks: its ex-date, assumed this much earlier
+MATCH_PAY_DAYS = 60           # a Yahoo ex-date this close before a payment is that payment's
+SAME_CYCLE_DAYS = (300, 366)  # two ex-dates this far apart are the same dividend a year on
+
+
+def _payments_per_share(db, sym: str, txns: list[dict], shares_now: float, today: date) -> list[dict]:
+    """Per-share dividends for `sym` over the last year: Yahoo's ex-dates, plus recorded
+    payments with no Yahoo ex-date just before them (per share = cash before tax / shares
+    held then, or held now when the ledger shows none). When a dividend repeats a year on
+    (same cycle), only the newer one counts, so a 12-month window never counts it twice."""
+    since = today - timedelta(days=ESTIMATE_DAYS)
+    yahoo = [(date.fromisoformat(r["ex_date"]), r["amount"] or 0.0) for r in db.get_dividends(sym)]
+    out = [{"ex_date": d, "per_share": a, "source": "yahoo"} for d, a in yahoo if since < d <= today]
+    ccy = txns[0].get("currency") if txns else "IDR"
+    keep = 1 - TAX_PCT.get(ccy or "IDR", 0) / 100
+    for t in txns:
+        if t["kind"] != "DIV" or not t["amount"]:
+            continue
+        paid = date.fromisoformat(t["date"])
+        if any(paid - timedelta(days=MATCH_PAY_DAYS) <= d <= paid for d, _ in yahoo):
+            continue                                        # Yahoo has it already
+        ex = paid - timedelta(days=PAY_LAG_DAYS)
+        if not since < ex <= today:
+            continue
+        if t.get("price"):                                  # per share stored with the payment
+            out.append({"ex_date": ex, "per_share": t["price"], "source": "recorded"})
+            continue
+        held = _held_on(txns, paid, db.get_latest_fx("USDIDR")) or shares_now
+        if held > 0 and keep > 0:
+            out.append({"ex_date": ex, "per_share": t["amount"] / keep / held, "source": "recorded"})
+    out.sort(key=lambda r: r["ex_date"])
+    newer = [r for r in out if not any(SAME_CYCLE_DAYS[0] <= (o["ex_date"] - r["ex_date"]).days <= SAME_CYCLE_DAYS[1]
+                                       for o in out)]
+    return newer
+
+
+def estimate_income(db, today: date | None = None) -> list[dict]:
+    """Per holding: a year's dividends if you keep what you hold now. Shares held now x
+    dividends per share over the last 12 months (Yahoo, gaps filled from your recorded
+    payments), in IDR, and as a % of what you paid (yield on cost). Past payouts, not a
+    forecast."""
     today = today or date.today()
     usdidr = db.get_latest_fx("USDIDR") or 0.0
-    since = date(today.year, 1, 1).isoformat()
+    txns_all = db.get_transactions()
     out = []
-    for sym, p in pf.replay(db.get_transactions(), usdidr).items():
+    for sym, p in pf.replay(txns_all, usdidr).items():
         if not p.open:
             continue
-        per_share = sum(r["amount"] or 0 for r in db.get_dividends(sym, since=since)
-                        if since <= r["ex_date"] <= today.isoformat())
+        txns = [t for t in txns_all if t["symbol"] == sym]
+        pays = _payments_per_share(db, sym, txns, p.shares, today)
+        per_share = sum(r["per_share"] for r in pays)
         fx = 1.0 if p.currency == "IDR" else usdidr
         gross_idr = per_share * p.shares * fx
-        out.append({"symbol": sym, "currency": p.currency, "per_share": per_share, "gross_idr": gross_idr,
+        out.append({"symbol": sym, "currency": p.currency, "per_share": per_share, "payments": pays,
+                    "filled": any(r["source"] == "recorded" for r in pays), "gross_idr": gross_idr,
                     "net_idr": gross_idr * (1 - TAX_PCT.get(p.currency, 0) / 100),
                     "yield_on_cost": gross_idr / p.cost_idr * 100 if p.cost_idr > 0 else None})
     return sorted(out, key=lambda r: -r["gross_idr"])
