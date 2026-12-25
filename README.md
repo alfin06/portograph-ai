@@ -79,6 +79,21 @@ powershell -ExecutionPolicy Bypass -File scripts\windows\install-autostart.ps1 -
 - The worker backs up the database every day at 03:15 to `database/backups/` (keeps 14). Make one any time with `python -m app.backup`.
 - `/status` in Telegram shows the last digest per market, the newest stored prices and the last backup.
 
+Running it on a Mac
+1. Install Python 3.11 (python.org or `brew install python@3.11`) and clone the repo into your home folder. Avoid Desktop, Documents and Downloads: macOS blocks background apps from reading them.
+2. With PortoGraph stopped on the old computer, copy its `database` folder and `.env` into the project folder. Don't copy `.venv`.
+3. In Terminal, from the project folder:
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+bash scripts/mac/install-autostart.sh
+```
+
+  This starts it now and at every login, and restarts it after a crash. Check with `.venv/bin/python -m app.run --status`; start it again after `--stop` with `launchctl kickstart gui/$(id -u)/com.portograph.ai`; remove with `bash scripts/mac/uninstall-autostart.sh`.
+4. Keep the Mac awake so digests go out on time: in System Settings > Energy, prevent automatic sleeping when the display is off.
+5. Run it on one computer at a time: two bots with the same token conflict. On the old Windows PC, run `scripts\windows\uninstall-autostart.ps1`.
+
 Moving to a server later
 1. On your PC: `python -m app.backup --out <folder>`, then `scripts\windows\uninstall-autostart.ps1` so two bots don't run at once.
 2. On the server (Linux with Docker): clone the repo, copy `.env` next to `docker-compose.yml`, and copy the backup to `data/portograph.db`.
